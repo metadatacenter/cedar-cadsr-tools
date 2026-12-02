@@ -95,6 +95,15 @@
       <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- Installs the test environment baseline when the test JVM starts, so the configuration the
+         form parser builds reads the fabricated test values rather than the developer's profile or
+         the CI job's environment block. Its logging configuration also replaces the tool's own, which
+         writes under CEDAR_HOME. -->
+    <dependency>
+      <groupId>org.metadatacenter</groupId>
+      <artifactId>cedar-test-support-library</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.hamcrest</groupId>
       <artifactId>hamcrest</artifactId>
