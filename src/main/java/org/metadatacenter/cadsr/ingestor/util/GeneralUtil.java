@@ -1,6 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.util;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import java.nio.charset.StandardCharsets;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,7 +28,7 @@ public class GeneralUtil {
     } catch (NoSuchAlgorithmException e) {
       e.printStackTrace();
     }
-    byte[] result = mDigest.digest(input.getBytes());
+    byte[] result = mDigest.digest(input.getBytes(StandardCharsets.UTF_8));
     StringBuilder sb = new StringBuilder();
     for (byte b : result) {
       sb.append(Integer.toString((b & 0xff) + 0x100, 16).substring(1));
