@@ -58,7 +58,7 @@ public class GeneralUtil {
    * Multilingual Plane is kept whole rather than judged one half at a time.
    */
   public static InputStream processInvalidXMLCharacters(InputStream in) throws IOException {
-    String text = new String(in.readAllBytes(), Constants.CHARSET);
+    String text = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
     StringBuilder out = new StringBuilder(text.length());
     text.codePoints().forEach(codePoint -> {
       if (isValidXMLCharacter(codePoint)) {
@@ -67,7 +67,7 @@ public class GeneralUtil {
         out.append(' ');
       }
     });
-    return new ByteArrayInputStream(out.toString().getBytes(Constants.CHARSET));
+    return new ByteArrayInputStream(out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
   }
 
   /**
