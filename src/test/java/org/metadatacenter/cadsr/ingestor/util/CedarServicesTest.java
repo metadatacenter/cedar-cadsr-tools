@@ -264,8 +264,9 @@ class CedarServicesTest {
     assertEquals(50, body.get("limit").asInt());
     assertFalse(body.has("page"));
     assertFalse(body.has("pageSize"));
+    assertFalse(body.has("parameterObject"));
     assertEquals("https://cadsr.example/VD1",
-        body.get("parameterObject").get("valueConstraints").get("valueSets").get(0).get("uri").asText());
+        body.get("valueConstraints").get("valueSets").get(0).get("uri").asText());
 
     cedar.answer("POST", "/terminology/bioportal/integrated-search", 502, "{}");
     assertThrows(RuntimeException.class,
