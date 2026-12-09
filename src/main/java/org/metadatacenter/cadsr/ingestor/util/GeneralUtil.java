@@ -1,6 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.util;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import java.nio.charset.StandardCharsets;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,7 +28,7 @@ public class GeneralUtil {
     } catch (NoSuchAlgorithmException e) {
       e.printStackTrace();
     }
-    byte[] result = mDigest.digest(input.getBytes());
+    byte[] result = mDigest.digest(input.getBytes(StandardCharsets.UTF_8));
     StringBuilder sb = new StringBuilder();
     for (byte b : result) {
       sb.append(Integer.toString((b & 0xff) + 0x100, 16).substring(1));
@@ -57,7 +58,7 @@ public class GeneralUtil {
    * Multilingual Plane is kept whole rather than judged one half at a time.
    */
   public static InputStream processInvalidXMLCharacters(InputStream in) throws IOException {
-    String text = new String(in.readAllBytes(), Constants.CHARSET);
+    String text = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
     StringBuilder out = new StringBuilder(text.length());
     text.codePoints().forEach(codePoint -> {
       if (isValidXMLCharacter(codePoint)) {
@@ -66,7 +67,7 @@ public class GeneralUtil {
         out.append(' ');
       }
     });
-    return new ByteArrayInputStream(out.toString().getBytes(Constants.CHARSET));
+    return new ByteArrayInputStream(out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
   }
 
   /**

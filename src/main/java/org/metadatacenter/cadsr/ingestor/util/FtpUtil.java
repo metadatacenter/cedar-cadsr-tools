@@ -66,7 +66,7 @@ public class FtpUtil {
         logger.info("Destination path: " + destinationFile.getAbsolutePath());
         CountingOutputStream cos = new CountingOutputStream(outputStream){
           double lastProgressShown = -1;
-          protected void beforeWrite(int n){
+          protected synchronized void beforeWrite(int n){
             super.beforeWrite(n);
             double progressPercentage = Math.round(((double) getCount() * 100) / (double) mostRecentFile.getSize());
             if ( progressPercentage != lastProgressShown && progressPercentage % 10 == 0) {

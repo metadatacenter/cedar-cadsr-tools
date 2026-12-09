@@ -480,10 +480,8 @@ public class CedarServices {
     Map<String, Object> resultsMap = new HashMap<>();
     try {
       String integratedSearchEndpoint = CedarServerUtil.getIntegratedSearchEndpoint(cedarEnvironment);
-      Map<String, Object> vcMap = new HashMap<>();
-      vcMap.put("valueConstraints", valueConstraints);
       Map<String, Object> payloadMap = new HashMap<>();
-      payloadMap.put("parameterObject", vcMap);
+      payloadMap.put("valueConstraints", valueConstraints);
       payloadMap.put("offset", offset);
       payloadMap.put("limit", limit);
       String payload = objectMapper.writeValueAsString(payloadMap);
