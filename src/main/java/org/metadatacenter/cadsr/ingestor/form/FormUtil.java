@@ -38,9 +38,6 @@ public class FormUtil {
 
   /**
    * Preprocess the field name to ensure it's valid according to the CEDAR validator
-   *
-   * @param fieldName
-   * @return
    */
   public static String preprocessFieldName(String fieldName) {
     fieldName = fieldName.replace(".", "_");

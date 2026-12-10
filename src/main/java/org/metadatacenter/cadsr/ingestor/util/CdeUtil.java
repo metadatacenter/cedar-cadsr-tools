@@ -103,18 +103,8 @@ public class CdeUtil {
   /**
    * Returns a hash code to determine if the data element has changed.
    *
-   * @param dataElement
    * @return Hash code
    */
-//  public static String generateCdeHashCode(DataElement dataElement) {
-//
-//    String publicId = dataElement.getPUBLICID().getContent();
-//    String version = dataElement.getVERSION().getContent();
-//
-//    String dataElementDateModified = dataElement.getDateModified().getContent();
-//
-//    return GeneralUtil.getSha1(publicId + version + dataElementDateModified);
-//  }
   public static String generateCdeHashCode(DataElement dataElement) throws JsonProcessingException {
     return generateCdeHashCode(getFieldMapFromDataElement(dataElement));
   }

@@ -165,7 +165,7 @@ public class FormParser {
     return typeString;
   }
 
-  // Targets: pav:createdOn, pav:lasUpdatedOn
+  // Targets: pav:createdOn, pav:lastUpdatedOn
   private static Map<String, Object> setAtTypeDateTime() {
     Map<String, Object> typeDateTime = Maps.newHashMap();
     typeDateTime.put(ModelNodeNames.JSON_LD_TYPE, ModelNodeValues.XSD_DATETIME);

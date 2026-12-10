@@ -80,7 +80,7 @@ public class CdeActionsProcessor {
    * <p>
    * Note that internally, this method makes calls to two different endpoints, one to create a CDE, and another one
    * to attach the CDE to its categories once it has been created. Calling those two endpoints sequentially for a
-   * particular CDE will cause a performance decrease. The reason is that, by default, changes in Elasticsearch
+   * particular CDE will cause a performance decrease. The reason is that, by default, changes in OpenSearch
    * indexes are visible after 1 second. If there is no 1 second between the call to the first endpoint and the call
    * to the second endpoint, the second endpoint, which updates the cde document in the index to add the categories
    * will have to wait until the cde is indexed. In order to avoid a substantial decrease in performance, we first

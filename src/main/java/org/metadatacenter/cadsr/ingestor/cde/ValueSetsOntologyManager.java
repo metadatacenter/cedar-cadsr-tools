@@ -148,7 +148,6 @@ public class ValueSetsOntologyManager
     if (value.getDbLabel() != null) {
       ontology = addAnnotationAxiomToClass(NOTATION_IRI, value.getDbLabel(), valueClass,
         owlDataFactory.getOWLDatatype(XSDVocabulary.STRING.getIRI()));
-      //ontology = addAnnotationAxiomToClass(SKOSVocabulary.HIDDENLABEL.getIRI(), value.getDbLabel(), valueClass);
     }
     if (value.getDisplayLabel() != null) {
       ontology = addAnnotationAxiomToClass(LABEL_IRI, value.getDisplayLabel(), valueClass,

@@ -53,7 +53,6 @@ public class CdeParser {
       // were given, and a later read must still find them.
       cdeCache.put(cdeId, new HashMap<>(fieldMap));
     }
-    //logger.info("CDE cache hits: " + cacheHitsCount + " CDE cache misses: " + cacheMissesCount);
   }
 
   private static void setFieldIdentifier(final Map<String, Object> fieldMap, String content) {

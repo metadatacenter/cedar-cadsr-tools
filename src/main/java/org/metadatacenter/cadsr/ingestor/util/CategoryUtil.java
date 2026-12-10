@@ -31,9 +31,6 @@ public class CategoryUtil {
 
   public static Classifications getClassifications(InputStream is) throws JAXBException,
       IOException {
-    // Note that CLASSIFICATIONSLISTCATEGORIES is a class name that we created to diferentiate the categories extracted
-    // from the categories file that the NCI sent us from the CLASSIFICATIONSLIST elements extracted from the original
-    // caDSR CDEs XML file
     JAXBContext jaxbContext = JAXBContext.newInstance(Classifications.class);
     Unmarshaller jaxbUnmarshaller = jaxbContext.createUnmarshaller();
     InputStream cleanIs = GeneralUtil.processInvalidXMLCharacters(is);
@@ -81,7 +78,6 @@ public class CategoryUtil {
         Optional.of(csi.getPublicId().toString()), Optional.empty(), Optional.of(csi.getClassificationSchemeItemType()),
         csi.getVersion().toString(), parentUniqueId);
 
-    //categories.add(category);
     addCategoryToList(category, categories);
 
     for (CSI csiChildren : csi.getCSI()) {
@@ -94,10 +90,6 @@ public class CategoryUtil {
   /**
    * Category names should be unique at the same level. In order to ensure that, we add a suffix for categories that
    * have the same name at the same level
-   *
-   * @param newCategory
-   * @param categories
-   * @return
    */
   public static List<Category> addCategoryToList(Category newCategory, List<Category> categories) {
 
@@ -236,8 +228,6 @@ public class CategoryUtil {
 
   /**
    * Reads a list of CedarCategory objects and stores them into a map (key: category unique id; value: CategorySummary)
-   * @param categories
-   * @param categoriesMap
    * @return Categories map
    */
   private static Map<String, CategorySummary> addCdeCategoriesToMap(List<CedarCategory> categories, Map<String,
@@ -260,9 +250,6 @@ public class CategoryUtil {
    * in Category.java, the CDEs XML file does not provide more than three levels, so this field will make it possible
    * to link CDES to categories. Some categories have the same cadsrId but different uniqueId because the
    * classification scheme items are at different levels (e.g., 3 vs 4).
-   *
-   * @param dataElement
-   * @return
    */
   public static List<String> extractCategoryIdsFromCdeField(DataElement dataElement) {
     List<String> categoryIds = new ArrayList<>();
@@ -298,9 +285,7 @@ public class CategoryUtil {
   }
 
   /**
-   * Extracts the category's caDSR identifiers from a CDE field. Note that
-   * @param cdeFieldMap
-   * @return
+   * Extracts the category's caDSR identifiers from a CDE field.
    */
   public static List<String> extractCategoryCadsrIdsFromCdeField(Map<String, Object> cdeFieldMap) {
     if (cdeFieldMap.containsKey(CDE_CATEGORY_IDS_FIELD)) {
@@ -346,9 +331,6 @@ public class CategoryUtil {
   /**
    * Translates a map based on category unique Ids to a map that uses category caDSR ids as keys (see Category.java
    * to understand the difference between category caDSR ids and category unique ids)
-   *
-   * @param categoryUniqueIdsToCedarCategoryIdsMap
-   * @return
    */
   public static Map<String, Set<String>> generateCategoryCadsrIdsToCedarCategoryIdsMap(Map<String, String> categoryUniqueIdsToCedarCategoryIdsMap) {
     Map<String, Set<String>> categoryCadsrIdsToCedarCategoryIdsMap = new HashMap<>();

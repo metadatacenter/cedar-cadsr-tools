@@ -57,17 +57,4 @@ public class ConnectionUtil {
     throw new RuntimeException(message + "\nError message: " + response);
   }
 
-//  private static void logResponseMessage(final HttpURLConnection conn) throws IOException {
-//    String response = ConnectionUtil.readResponseMessage(conn.getInputStream());
-//    String message = createMessageBasedOnFieldNameAndId(response);
-//    logger.debug("POST 200 OK: " + message);
-//  }
-//
-//  private static String createMessageBasedOnFieldNameAndId(String response) throws IOException {
-//    JsonNode responseNode = objectMapper.readTree(response);
-//    String fieldName = responseNode.get("schema:name").asText();
-//    String fieldId = responseNode.get("@id").asText();
-//    return String.format("%s (ID: %s)", fieldName, fieldId);
-//  }
-
 }
