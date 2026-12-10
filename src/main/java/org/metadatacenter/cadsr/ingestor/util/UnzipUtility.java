@@ -24,9 +24,6 @@ public class UnzipUtility {
    * Extracts a zip file specified by the zipFilePath to a directory specified by
    * destDirectory (will be created if does not exists). An entry whose name would place it outside that directory
    * is refused, and nothing after it is extracted.
-   * @param zipFilePath
-   * @param destDirectory
-   * @throws IOException
    */
   public static void unzip(String zipFilePath, String destDirectory) throws IOException {
     File destDir = new File(destDirectory);
@@ -58,9 +55,6 @@ public class UnzipUtility {
 
   /**
    * Extracts a zip entry (file entry)
-   * @param zipIn
-   * @param filePath
-   * @throws IOException
    */
   private static void extractFile(ZipInputStream zipIn, String filePath) throws IOException {
     try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(filePath))) {

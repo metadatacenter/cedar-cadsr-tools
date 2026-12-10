@@ -308,7 +308,7 @@ public class CedarServices {
       if (responseCode >= HttpURLConnection.HTTP_BAD_REQUEST) {
         GeneralUtil.logErrorMessage(conn);
       } else {
-        // Read the CDE @id
+        // Read the category tree
         String response = ConnectionUtil.readResponseMessage(conn.getInputStream());
         JsonNode categoryTree = objectMapper.readTree(response);
         categoryUniqueIdsMap = CategoryUtil.getCategoryUniqueIdsFromCategoryTree(categoryTree);

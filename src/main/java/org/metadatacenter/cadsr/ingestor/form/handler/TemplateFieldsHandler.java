@@ -136,7 +136,7 @@ public class TemplateFieldsHandler implements ModelHandler {
       // display order later (see generateMoveActions method) to determine if it's necessary to generate move actions.
       cdeValues.sort((v1, v2) -> v1.get("notation").compareTo(v2.get("notation")));
 
-      // Create Map with the values indexed by prefLabel to access them quickly. We save the position as a new
+      // Create Map with the values indexed by lowercase notation to access them quickly. We save the position as a new
       // attribute. We'll use it to generate the move actions
       Map<String, Map<String, String>> cdeValuesMap = new HashMap<>();
 
@@ -274,8 +274,6 @@ public class TemplateFieldsHandler implements ModelHandler {
 
   /**
    * Sort modules based on their displayOrder. We consider that null is greater than non-null (nullsLast policy)
-   *
-   * @param modules
    */
   private void sortModules(List<Module> modules) {
     modules.sort((m1, m2) -> {
@@ -292,8 +290,6 @@ public class TemplateFieldsHandler implements ModelHandler {
 
   /**
    * Sort questions based on their displayOrder. We consider that null is greater than non-null (nullsLast policy)
-   *
-   * @param questions
    */
   private void sortQuestions(List<Question> questions) {
     questions.sort((q1, q2) -> {

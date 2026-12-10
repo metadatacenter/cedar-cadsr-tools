@@ -17,7 +17,7 @@ public class Category {
   /**
    * @param publicId       caDSR classification PublicId (e.g., 4280706)
    * @param version        caDSR classification Version (e.g. 1)
-   * @param localId        Format: PublicId (or name if not available) + "-V" + Version
+   * @param localId        Format: PublicId (or name if not available) + "_V" + Version
    * @param cadsrId        Format: ContextId/ClassificationSchemeId/ClassificationSchemeItemId(local id). The CDEs
    *                       XML file does not provide more than three levels, so this field will make it possible to
    *                       link CDES to categories. Some categories have the same cadsrId but different uniqueIds
@@ -25,10 +25,6 @@ public class Category {
    * @param uniqueId       Unique identifier. Path from the root of the tree to the category. In some cases (when the
    *                       classificationSchemeItem is at the 3rd level, the uniqueId will be equal to cadsrId. This
    *                       identifier will be used to build the tree.
-   * @param name
-   * @param description
-   * @param type
-   * @param parentUniqueId
    */
   public Category(String publicId, String version, String localId, String cadsrId, String uniqueId, String name, String description,
                   String type, String parentUniqueId) {

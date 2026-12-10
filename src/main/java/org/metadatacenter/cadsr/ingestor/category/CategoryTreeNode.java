@@ -10,7 +10,7 @@ public class CategoryTreeNode {
 
   private String uniqueId; // Unique identifier. Path from the root of the tree to the category.
   @JsonProperty("id")
-  private String localId; // Format: PublicId (or name if not available) + "-V" + Version
+  private String localId; // Format: PublicId (or name if not available) + "_V" + Version
   private String name;
   private String description;
   private List<CategoryTreeNode> children;
