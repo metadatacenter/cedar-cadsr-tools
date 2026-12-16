@@ -64,7 +64,8 @@ public final class DomainMapper {
     if (ENUMERATED.equals(type)) {
       return mapCoded(domain, key, name, description, findings);
     }
-    if (!NON_ENUMERATED.equals(type)) {
+    // The public NCI bulk export hyphenates this name. The older CDE examples omit the hyphen.
+    if (!NON_ENUMERATED.equals(type) && !"Non-enumerated".equals(type)) {
       return DomainMapping.unsupported(key, name, "unknown-value-domain-type",
           "The value domain type '" + type + "' is neither Enumerated nor NonEnumerated.", findings);
     }

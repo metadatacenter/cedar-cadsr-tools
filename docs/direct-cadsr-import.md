@@ -64,6 +64,50 @@ reason code.
 caDSR states a display format, such as `YYYY-MM-DD`, but no pattern. The importer reports the format and does not
 invent a regular expression.
 
+## Obtaining a bulk export without the nightly updater
+
+NCI publishes [CDE XML](https://cadsr.nci.nih.gov/ftp/caDSR_Downloads/CDE/XML/) and
+[classifications](https://cadsr.nci.nih.gov/ftp/caDSR_Downloads/Classifications/XML/)
+over HTTPS. The bulk files can be read independently of the individual-record API. A first
+offline plan requires only the CDE archive, a private work directory and a built importer.
+The planner does not contact CEDAR, BioPortal or the old FTP updater.
+
+Check the two directory timestamps separately. The rolling CDE filename can point to a different
+date each time. Use the [dated CDE archive](https://cadsr.nci.nih.gov/ftp/caDSR_Downloads/CDE/XML_Archive/)
+and the [classification history](https://cadsr.nci.nih.gov/ftp/caDSR_Downloads/Classifications/XML_Archive/)
+to obtain a reproducible pair where possible. An archived file whose name ends with a date must be
+saved with a final `.zip` suffix. Record the URLs, dates and digests. Verify the archive contents
+before using them. A successful HTTP response does not establish currency or category coverage.
+
+For example, this makes a new offline plan using a dated CDE archive. Run it from the built repository.
+
+```bash
+(
+  set -eu
+  umask 077
+  work=$(mktemp -d)
+  printf 'Offline plan directory %s\n' "$work"
+  base=https://cadsr.nci.nih.gov/ftp/caDSR_Downloads
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    "$base/CDE/XML_Archive/releasedCDEsXML-OD.zip.2026-06-18" -o "$work/public-june.zip"
+  unzip -tq "$work/public-june.zip"
+  shasum -a 256 "$work/public-june.zip"
+  ./mvnw exec:java@cedar-cadsr-direct-import \
+    -Dexec.args="--offline --source $work/public-june.zip --work-dir $work/plan"
+)
+```
+
+The archive in this example had SHA-256
+`e37f90a790a987747fdb87d7cbe9937bc342cd5d8ec9a80420273135681b6494`.
+For a current run choose an appropriate available version. Keep the classification archive separate
+from the CDE inputs. Review unresolved category IDs before any apply. Even an export pair dated the
+same day can have missing links. An offline plan counts potentially bindable fields assuming empty
+folders. It cannot validate a replacement for historical answers or authorize any writes.
+
+The importer accepts both `NonEnumerated` in older examples and `Non-enumerated` in NCI bulk XML.
+It keeps the same datatype and bounds checks for both spellings. A domain marked
+`Enumerated by Reference` needs its external list and remains unsupported.
+
 ## Before You Start
 
 Prepare the import with these prerequisites.

@@ -243,6 +243,20 @@ class DomainMapperTest {
   }
 
   @Test
+  void bulkExportNonEnumeratedSpellingPreservesRulesAndRefusals() {
+    for (String datatype : List.of("CHARACTER", "NUMBER", "DATE")) {
+      DomainMapping original = map(Synthetic.nonEnumerated("8300088", "1", datatype));
+      DomainMapping bulk = map(new Synthetic.Domain("8300088", "1", "Non-enumerated", datatype));
+      assertEquals(original.isMapped(), bulk.isMapped());
+      assertEquals(original.kind(), bulk.kind());
+      assertEquals(original.ruleDigest(), bulk.ruleDigest());
+      assertEquals(original.reasonCode(), bulk.reasonCode());
+    }
+    assertEquals("unknown-value-domain-type",
+        map(new Synthetic.Domain("8300088", "1", "Non-enumeration", "CHARACTER")).reasonCode());
+  }
+
+  @Test
   void unsupportedFamiliesAreRefusedWithReasons() {
     List<String> reasons = new ArrayList<>();
     reasons.add(map(Synthetic.nonEnumerated("8400001", "1", "DATE")).reasonCode());
