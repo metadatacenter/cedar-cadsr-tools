@@ -10,6 +10,7 @@ import org.metadatacenter.cadsr.ingestor.direct.model.ConstraintKind;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainKey;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
 import org.metadatacenter.cadsr.ingestor.direct.model.Finding;
+import org.metadatacenter.cadsr.ingestor.direct.source.BooleanReview;
 import org.metadatacenter.cadsr.ingestor.direct.source.SourcePermissibleValue;
 import org.metadatacenter.cadsr.ingestor.direct.source.SourceValueDomain;
 
@@ -33,8 +34,8 @@ import java.util.Set;
  * <p>String and numeric datatype classes follow the legacy importer's lists in {@link CadsrConstants}. A temporal
  * domain maps only when its caDSR datatype names a calendar date, a time of day or a date and time without doubt.
  * Ambiguous datatypes, durations and intervals are refused by default. One reviewed duration domain can opt in
- * to native duration or a text constraint. Boolean and URI domains are refused because their bindings are not
- * yet defined. The bulk XML also names two scalar datatypes absent from the legacy lists.
+ * to native duration or a text constraint. Only reviewed Boolean domains can opt into offline plans. URI domains are
+ * refused. The bulk XML also names two scalar datatypes absent from the legacy lists.
  */
 public final class DomainMapper {
 
@@ -113,6 +114,18 @@ public final class DomainMapper {
     if (!NON_ENUMERATED.equals(type) && !"Non-enumerated".equals(type)) {
       return DomainMapping.unsupported(key, name, "unknown-value-domain-type",
           "The value domain type '" + type + "' is neither Enumerated nor NonEnumerated.", findings);
+    }
+    if (options.nativeBoolean() && BooleanReview.matches(domain.datatype())) {
+      String problem = BooleanReview.problem(domain);
+      if (problem != null) {
+        return DomainMapping.unsupported(key, name, "boolean-review-required",
+            "Datatype '" + domain.datatype() + "': " + problem, findings);
+      }
+      ObjectNode rules = F.objectNode().put("datatype", ConstraintKind.BOOLEAN.fixedDatatype());
+      ObjectNode source = F.objectNode().put("datatype", domain.datatype()).put("valueDomainType", type)
+          .put("contextName", domain.contextName()).put("workflowStatus", domain.workflowStatus());
+      return new DomainMapping(key, DomainMapping.Status.MAPPED, ConstraintKind.BOOLEAN, name, description,
+          rules, Canonical.ruleDigest(rules), List.of(), null, null, findings, null, source);
     }
     if (BulkScalar.matches(domain.datatype())) {
       DomainMapping refusal = BulkScalar.check(domain, key, name, findings);

@@ -138,6 +138,19 @@ verifying fields. Conflicting source records block the domain. Conflicting UI an
 different policy, or an existing field without that exact binding require review. This option does not
 migrate published fields or replace a datatype-only revision.
 
+### Native Boolean (offline)
+
+Use `--offline --boolean` to compare a plan with the default refusal. The option adds
+`nativeBoolean: true` to the plan and participates in its digest. Live inventories and apply are excluded.
+Enumerations take precedence, including two-code lists. Keep the crosswalk with the plan to retain
+the submitted codes, value meaning IDs and versions, and concept provenance.
+
+Only the reviewed primitive `java.lang.Boolean` domain 2178538 v1 in a released CDE is eligible.
+The planner checks the source definition, XML restrictions, dependencies and missing-value indicators.
+Each eligible field retains its own wording and points by domain key to one planned `xsd:boolean`
+definition. A server ID is unavailable offline. Inspect `boolean-review-required` findings for other
+revisions, aliases, ISO null flavors or ambiguous source content. No answers or defaults are converted.
+
 ### Native duration (offline)
 
 Compare three offline plans in distinct work directories using the same local archive and
@@ -208,7 +221,7 @@ whole-minute clock, the plan blocks rebinding if the existing field cannot prese
 
 ### What Is Not Converted
 
-Some domains have no faithful value constraint today. Boolean and URI domains, ambiguous temporal datatypes,
+Outside the offline Boolean trial, non-enumerated Boolean domains are held. URI domains, ambiguous temporal datatypes,
 durations outside the selected opt-in profile, intervals of time, temporal domains with
 ranges, units or unrepresentable precision, domains with an empty or
 ambiguous enumeration, and domains whose stated bounds contradict each other are reported as unsupported. Their CDEs
@@ -467,7 +480,7 @@ Changing any of the following options changes the plan digest.
 - Categories are attached only to fields the importer creates. A successor revision keeps the categories of its
   predecessor if the server carries them over. If attaching categories fails, the field stays bound and published
   and the apply report contains a warning. Categories are not attached again automatically.
-- Boolean and URI domains, and temporal datatypes that do not identify one temporal type, are not converted.
+- Outside offline planning, non-enumerated Boolean and URI domains, and temporal datatypes that do not identify one temporal type, are not converted.
 - The [form translator](../README.md#translate-a-form) can match explicit local codes.
   Questions that still depend on external value sets need a materialized list before translation.
 

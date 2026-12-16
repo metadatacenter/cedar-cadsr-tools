@@ -14,6 +14,7 @@ public enum ConstraintKind {
   STRING("xsd:string", "text-field", "@value"),
   /** Numeric type, bounds, precision and unit. The datatype is one of the existing numeric datatypes. */
   NUMERIC(null, "numeric-field", "@value"),
+  BOOLEAN("xsd:boolean", "boolean-field", "@value"),
   /** Calendar and elapsed components in a single literal. */
   DURATION("xsd:duration", "duration-field", "@value"),
   /** A date, time or timestamp with legacy or shared precision and zone policy. */

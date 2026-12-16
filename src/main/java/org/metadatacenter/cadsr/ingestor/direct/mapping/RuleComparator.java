@@ -63,6 +63,7 @@ public final class RuleComparator {
       case CODED -> compareCoded(current, mapping, details);
       case STRING -> compareString(current, mapping, details);
       case NUMERIC -> compareNumeric(current, mapping, details);
+      case BOOLEAN -> new Comparison(Verdict.CHANGED, List.of("Boolean plans cannot rebind existing fields."));
       case DURATION -> compareProjection(current, mapping);
       case TEMPORAL -> compareTemporal(current, mapping, details);
     };

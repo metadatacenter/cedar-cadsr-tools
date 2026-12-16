@@ -187,13 +187,14 @@ class DirectImportToolTest {
     Path source = export(dir);
     assertEquals(DirectImportTool.USAGE, run("--offline", "--duration", "--duration-text",
         "--source", source.toString(), "--work-dir", dir.toString()));
-    for (String flag : List.of("--duration", "--temporal-rules")) {
+    for (String flag : List.of("--duration", "--temporal-rules", "--boolean")) {
       assertEquals(DirectImportTool.USAGE, run(live(source, dir, "dry-run", flag)));
       assertEquals(DirectImportTool.OK, run("--offline", "--source", source.toString(), "--work-dir", dir.toString(),
           "--separate-code-meanings", flag));
       var options = read(dir.resolve("plan.json")).required("options");
       assertTrue(options.required("separateCodeMeanings").asBoolean());
-      assertTrue(options.required(flag.equals("--duration") ? "duration" : "temporalRules").asBoolean());
+      assertTrue(options.required(flag.equals("--duration") ? "duration" :
+          flag.equals("--boolean") ? "nativeBoolean" : "temporalRules").asBoolean());
       assertFalse(options.has("durationText"));
     }
   }

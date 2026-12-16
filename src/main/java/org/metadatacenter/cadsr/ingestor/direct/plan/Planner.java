@@ -24,6 +24,7 @@ import org.metadatacenter.cadsr.ingestor.direct.plan.ImportPlan.FieldAction;
 import org.metadatacenter.cadsr.ingestor.direct.plan.ImportPlan.FieldPlan;
 import org.metadatacenter.cadsr.ingestor.direct.plan.Inventory.ConstraintRecord;
 import org.metadatacenter.cadsr.ingestor.direct.plan.Inventory.FieldRecord;
+import org.metadatacenter.cadsr.ingestor.direct.source.BooleanReview;
 import org.metadatacenter.cadsr.ingestor.direct.source.CadsrXmlReader;
 import org.metadatacenter.cadsr.ingestor.direct.source.SourceCde;
 import org.metadatacenter.cadsr.ingestor.direct.source.SourcePermissibleValue;
@@ -82,6 +83,9 @@ public final class Planner {
   }
 
   public ImportPlan plan(CadsrXmlReader.ReadResult source, Inventory inventory, Ledger ledger) {
+    if (options.nativeBoolean() && inventory.live()) {
+      throw new IllegalArgumentException("Boolean planning requires an offline inventory");
+    }
     Set<Finding> findings = new LinkedHashSet<>(source.findings());
     findings.addAll(inventory.findings());
 
@@ -713,7 +717,7 @@ public final class Planner {
     return new DomainKey(domain.publicId(), domain.version());
   }
 
-  static String fingerprint(SourceCde cde) {
+  private String fingerprint(SourceCde cde) {
     ObjectNode n = F.objectNode();
     n.put("publicId", cde.publicId());
     n.put("version", cde.version());
@@ -731,7 +735,7 @@ public final class Planner {
     return Canonical.sha256(Canonical.text(n));
   }
 
-  static String fingerprint(SourceValueDomain d) {
+  private String fingerprint(SourceValueDomain d) {
     ObjectNode n = F.objectNode();
     n.put("publicId", d.publicId());
     n.put("version", d.version());
@@ -746,6 +750,13 @@ public final class Planner {
     n.put("maximumLength", d.maximumLength());
     n.put("decimalPlace", d.decimalPlace());
     n.put("minimumValue", d.minimumValue());
+    // Distinguish reviewed primitives from restricted copies before duplicate rows collapse.
+    if (options.nativeBoolean() && BooleanReview.matches(d.datatype())
+        && !DomainMapper.ENUMERATED.equals(d.valueDomainType())) {
+      n.put("booleanReviewProblem", d.booleanReviewProblem());
+      n.put("workflowStatus", d.workflowStatus());
+      n.put("contextName", d.contextName());
+    }
     n.put("maximumValue", d.maximumValue());
     ArrayNode values = n.putArray("permissibleValues");
     for (SourcePermissibleValue v : d.permissibleValues()) {

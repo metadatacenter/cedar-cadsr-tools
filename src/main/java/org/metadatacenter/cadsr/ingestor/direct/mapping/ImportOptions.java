@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * @param separateCodeMeanings whether conflicting current meanings can be offered under distinct identities
  * @param durationText        whether new fields may use the reviewed quantity-and-unit text profile
  * @param duration whether to map the reviewed domain to native duration
+ * @param nativeBoolean whether to plan reviewed Boolean domains offline
  * @param temporalRules whether temporal definitions own precision and zone permission
  */
 public record ImportOptions(
@@ -32,7 +33,15 @@ public record ImportOptions(
     boolean separateCodeMeanings,
     boolean durationText,
     boolean duration,
-    boolean temporalRules) {
+    boolean temporalRules,
+    boolean nativeBoolean) {
+
+  public ImportOptions(String codeNamespace, String codeSourceAcronym, boolean includeRetiredCodes,
+                       boolean allowWidening, int largeListThreshold, boolean separateCodeMeanings, boolean durationText,
+                       boolean duration, boolean temporalRules) {
+    this(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold,
+        separateCodeMeanings, durationText, duration, temporalRules, false);
+  }
 
   public ImportOptions(String codeNamespace, String codeSourceAcronym, boolean includeRetiredCodes,
                        boolean allowWidening, int largeListThreshold, boolean separateCodeMeanings, boolean durationText) {
@@ -78,37 +87,42 @@ public record ImportOptions(
 
   public ImportOptions withIncludeRetiredCodes(boolean value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, value, allowWidening, largeListThreshold,
-        separateCodeMeanings, durationText, duration, temporalRules);
+        separateCodeMeanings, durationText, duration, temporalRules, nativeBoolean);
   }
 
   public ImportOptions withAllowWidening(boolean value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, value, largeListThreshold,
-        separateCodeMeanings, durationText, duration, temporalRules);
+        separateCodeMeanings, durationText, duration, temporalRules, nativeBoolean);
   }
 
   public ImportOptions withLargeListThreshold(int value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, value,
-        separateCodeMeanings, durationText, duration, temporalRules);
+        separateCodeMeanings, durationText, duration, temporalRules, nativeBoolean);
   }
 
   public ImportOptions withSeparateCodeMeanings(boolean value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold,
-        value, durationText, duration, temporalRules);
+        value, durationText, duration, temporalRules, nativeBoolean);
   }
 
   public ImportOptions withDurationText(boolean value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold,
-        separateCodeMeanings, value, duration, temporalRules);
+        separateCodeMeanings, value, duration, temporalRules, nativeBoolean);
   }
 
   public ImportOptions withDuration(boolean value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold,
-        separateCodeMeanings, durationText, value, temporalRules);
+        separateCodeMeanings, durationText, value, temporalRules, nativeBoolean);
   }
 
   public ImportOptions withTemporalRules(boolean value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold,
-        separateCodeMeanings, durationText, duration, value);
+        separateCodeMeanings, durationText, duration, value, nativeBoolean);
+  }
+
+  public ImportOptions withNativeBoolean(boolean value) {
+    return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold,
+        separateCodeMeanings, durationText, duration, temporalRules, value);
   }
 
   public ObjectNode toJson() {
@@ -123,6 +137,7 @@ public record ImportOptions(
     if (durationText) node.put("durationText", true);
     if (duration) node.put("duration", true);
     if (temporalRules) node.put("temporalRules", true);
+    if (nativeBoolean) node.put("nativeBoolean", true);
     return node;
   }
 }

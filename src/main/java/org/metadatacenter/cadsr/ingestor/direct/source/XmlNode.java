@@ -14,8 +14,17 @@ public final class XmlNode {
 
   private final String name;
   private final boolean nullMarked;
+  private boolean unreviewedAttribute;
   private final StringBuilder text = new StringBuilder();
   private final List<XmlNode> children = new ArrayList<>();
+
+  void markUnreviewedAttribute() {
+    unreviewedAttribute = true;
+  }
+
+  boolean needsReview() {
+    return unreviewedAttribute || (nullMarked && (!text.toString().isBlank() || !children.isEmpty()));
+  }
 
   XmlNode(String name, boolean nullMarked) {
     this.name = name;

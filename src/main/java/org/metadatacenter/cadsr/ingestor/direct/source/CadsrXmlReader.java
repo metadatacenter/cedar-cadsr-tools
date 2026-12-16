@@ -163,6 +163,12 @@ public final class CadsrXmlReader {
           }
           boolean nullMarked = "TRUE".equalsIgnoreCase(stream.getAttributeValue(null, "NULL"));
           XmlNode node = new XmlNode(element, nullMarked);
+          for (int i = 0; i < stream.getAttributeCount(); i++) {
+            String attribute = stream.getAttributeLocalName(i);
+            if (!("NULL".equals(attribute) && nullMarked) && !("num".equals(attribute) && open.isEmpty())) {
+              node.markUnreviewedAttribute();
+            }
+          }
           if (!open.isEmpty()) {
             open.peek().addChild(node);
           }
@@ -227,13 +233,13 @@ public final class CadsrXmlReader {
       }
     }
     XmlNode domainElement = element.child("VALUEDOMAIN");
-    SourceValueDomain domain = domainElement == null ? null : toDomain(domainElement);
+    SourceValueDomain domain = domainElement == null ? null : toDomain(domainElement, element);
     cdes.add(new SourceCde(publicId, version, element.text("LONGNAME"), element.text("PREFERREDNAME"),
         element.text("PREFERREDDEFINITION"), element.text("WORKFLOWSTATUS"), element.text("CONTEXTNAME"),
         preferredQuestion, new ArrayList<>(alternates), categoryIds(element), domain, sourceRef));
   }
 
-  private static SourceValueDomain toDomain(XmlNode vd) {
+  private static SourceValueDomain toDomain(XmlNode vd, XmlNode cde) {
     List<SourcePermissibleValue> values = new ArrayList<>();
     XmlNode permissible = vd.child("PermissibleValues");
     if (permissible != null) {
@@ -263,7 +269,7 @@ public final class CadsrXmlReader {
         vd.text("PreferredName"), vd.text("PreferredDefinition"), vd.text("WorkflowStatus"), vd.text("ContextName"),
         vd.text("Datatype"), vd.text("ValueDomainType"), vd.text("UnitOfMeasure"), vd.text("DisplayFormat"),
         vd.text("MinimumLength"), vd.text("MaximumLength"), vd.text("DecimalPlace"), vd.text("MinimumValue"),
-        vd.text("MaximumValue"), values);
+        vd.text("MaximumValue"), values, BooleanReview.inspect(cde, vd));
   }
 
   /**
