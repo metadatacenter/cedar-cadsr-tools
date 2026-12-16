@@ -38,6 +38,42 @@ series is published as version 1.0.0, and each later domain version raises the m
 rewritten after publication. When the same domain version arrives with different rules, the importer reports a
 conflict and publishes nothing for that key.
 
+### Repeated codes in one domain revision
+
+A source row can have the same submitted code as another row and point to a different
+value meaning. The importer groups by the **exact code**. A new field can offer that code
+once in two cases.
+
+- **One current row** (`sole-current`). Use the current row's label. A row with an explicit
+  end date counts as retired, following the export convention used elsewhere in this importer.
+  Dates must parse and an end cannot precede its own start. The importer makes no inference
+  about a past answer from its date. It does not consult the workstation clock.
+- **One shared display** (`shared-display`). All current labels match apart from case, and
+  all current rows agree on a nonempty sequence of concepts, origins and concept order.
+  A compound mapping needs one position per component. Prefer a label identical to the code,
+  then the lexically first attested spelling. Keep the distinct source meanings separately.
+  No individual meaning identifier or definition represents the group.
+
+For example, a retired meaning for `01` and one current meaning allow one new option for
+`01`. Two current meanings “Unable” and “With difficulty” block the **whole domain**, even
+if every other code is clear. Missing identity, inconsistent dates and missing current
+labels in a collision also block publication. Excluding retired codes cannot resolve a
+conflict between current meanings.
+
+In `plan.json`, inspect the domain's `source.codeCollisions` for the decision and every
+candidate row. A mapped domain also carries this evidence under `codeCollisions` in
+`crosswalk.json`. Source-specific identifiers stay in those rows. The answer's
+`legacyValueIds` is empty for a repeated code with several meanings. Keep these files private.
+
+**Existing fields** are retained for review (`code-meaning-review-required`) even with
+`--allow-widening`. Only an exact published binding or a verified retry of a draft this
+importer created with the same binding can proceed. A recorded collision also protects
+a binding when a later source version stops repeating the code. The ledger stores a
+separate history digest. A changed history for the same domain revision blocks reuse,
+even when the visible labels and rules match. With a lost ledger, matching published
+rules can establish a new baseline but cannot reconstruct prior meaning history.
+Keep the ledger, its pending journal and earlier crosswalks together.
+
 ### Temporal Domains
 
 A temporal definition holds only its datatype. The granularity of a field, its clock and its time-zone switch are
@@ -186,7 +222,7 @@ The dry run prints the plan digest. Look in the work directory for both reports.
   statistics. It contains no timestamps and no local paths, so the same inputs always produce the same plan and the
   same digest.
 - `crosswalk.json` lists, for every coded entry, the caDSR code, the answer IRI, the value meaning identity, the
-  concept codes and the identifier the legacy tool used for the same answer.
+  concept codes and legacy identifiers where a direct correspondence is available.
 
 For a first look without CEDAR access, add `--offline`. An offline plan treats CEDAR as empty and cannot be applied.
 
@@ -341,3 +377,17 @@ Changing any of the following options changes the plan digest.
   and the apply report contains a warning. Categories are not attached again automatically.
 - Boolean and URI domains, and temporal datatypes that do not identify one temporal type, are not converted.
 - The forms translator still uses the legacy path.
+
+## Local verification
+
+Use Java 17 with the matching CEDAR dependencies installed. These checks cover the direct
+importer, including the planner, XML reader, publication client and recovery ledger.
+
+```sh
+./mvnw -Pnullaway clean compile
+./mvnw clean verify
+```
+
+The second command runs the repository tests and enforces the configured JaCoCo line
+and branch floors. For server behavior, use the optional caDSR check in the value-constraint
+contract's `coverage/connected` directory with disposable stores.

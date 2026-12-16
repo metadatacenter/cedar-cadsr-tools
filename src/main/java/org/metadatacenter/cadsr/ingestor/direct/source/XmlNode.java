@@ -1,5 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct.source;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -37,7 +39,7 @@ public final class XmlNode {
   }
 
   /** The character content exactly as it appears in the source, or null when caDSR marked the element as null. */
-  public String rawText() {
+  public @Nullable String rawText() {
     return nullMarked ? null : text.toString();
   }
 
@@ -46,7 +48,7 @@ public final class XmlNode {
   }
 
   /** The first child with the given name, or null. */
-  public XmlNode child(String childName) {
+  public @Nullable XmlNode child(String childName) {
     for (XmlNode child : children) {
       if (child.name.equals(childName)) {
         return child;
@@ -66,7 +68,7 @@ public final class XmlNode {
   }
 
   /** The trimmed text of a child, or null when it is absent, null-marked or blank. */
-  public String text(String childName) {
+  public @Nullable String text(String childName) {
     XmlNode child = child(childName);
     if (child == null || child.nullMarked) {
       return null;
@@ -76,7 +78,7 @@ public final class XmlNode {
   }
 
   /** The untrimmed text of a child, or null when it is absent or null-marked. Used for permissible value codes. */
-  public String exactText(String childName) {
+  public @Nullable String exactText(String childName) {
     XmlNode child = child(childName);
     return child == null ? null : child.rawText();
   }

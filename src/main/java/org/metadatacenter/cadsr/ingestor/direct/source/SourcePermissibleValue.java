@@ -1,5 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct.source;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.List;
 
 /**
@@ -11,6 +13,7 @@ import java.util.List;
  * @param meaningDescription    the value meaning description
  * @param concepts              the raw concept code list ({@code MEANINGCONCEPTS}), such as {@code C25326,C12464}
  * @param conceptOrigin         the raw concept origin list ({@code MEANINGCONCEPTORIGIN})
+ * @param conceptDisplayOrder   the source ordering of mapped concepts, as exported
  * @param beginDate             the permissible value begin date as exported
  * @param endDate               the permissible value end date as exported; a present value marks a retired code
  * @param valueMeaningId        the value meaning public ID ({@code VMPUBLICID})
@@ -19,17 +22,28 @@ import java.util.List;
  * @param sourceOrder           the zero-based position of the row within its domain
  */
 public record SourcePermissibleValue(
-    String code,
-    String meaning,
-    String meaningDescription,
-    String concepts,
-    String conceptOrigin,
-    String beginDate,
-    String endDate,
-    String valueMeaningId,
-    String valueMeaningVersion,
+    @Nullable String code,
+    @Nullable String meaning,
+    @Nullable String meaningDescription,
+    @Nullable String concepts,
+    @Nullable String conceptOrigin,
+    @Nullable String conceptDisplayOrder,
+    @Nullable String beginDate,
+    @Nullable String endDate,
+    @Nullable String valueMeaningId,
+    @Nullable String valueMeaningVersion,
     List<String> alternateDefinitions,
     int sourceOrder) {
+
+  /** Compatibility for callers whose source did not carry a concept display order. */
+  public SourcePermissibleValue(@Nullable String code, @Nullable String meaning, @Nullable String meaningDescription,
+                                @Nullable String concepts, @Nullable String conceptOrigin, @Nullable String beginDate,
+                                @Nullable String endDate, @Nullable String valueMeaningId,
+                                @Nullable String valueMeaningVersion, List<String> alternateDefinitions,
+                                int sourceOrder) {
+    this(code, meaning, meaningDescription, concepts, conceptOrigin, null, beginDate, endDate, valueMeaningId,
+        valueMeaningVersion, alternateDefinitions, sourceOrder);
+  }
 
   public SourcePermissibleValue {
     alternateDefinitions = alternateDefinitions == null ? List.of() : List.copyOf(alternateDefinitions);

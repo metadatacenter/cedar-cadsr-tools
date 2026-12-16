@@ -1,5 +1,6 @@
 package org.metadatacenter.cadsr.ingestor.direct.mapping;
 
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cadsr.ingestor.direct.source.SourcePermissibleValue;
 import org.metadatacenter.cadsr.ingestor.direct.source.SourceValueDomain;
 import org.metadatacenter.constant.OntologyAndValueSetConstants;
@@ -37,7 +38,7 @@ public final class LegacyAnswerIds {
   }
 
   /** The legacy identifier, or null when the legacy importer would have failed on this value. */
-  public static String legacyValueId(SourceValueDomain domain, SourcePermissibleValue value) {
+  public static @Nullable String legacyValueId(SourceValueDomain domain, SourcePermissibleValue value) {
     if (domain.publicId() == null) {
       return null;
     }

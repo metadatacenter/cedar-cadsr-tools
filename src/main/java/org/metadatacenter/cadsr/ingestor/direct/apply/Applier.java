@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarCallException;
 import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarClient;
 import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarClient.Versioned;
@@ -69,7 +70,8 @@ public final class Applier {
   private final Ledger ledger;
   private final String constraintFolderId;
   private final String fieldFolderId;
-  private final Path snapshotDirectory;
+  /** Where fields bound in place are snapshotted first, or null to take no snapshots. */
+  private final @Nullable Path snapshotDirectory;
   private final int maxFailures;
 
   private final List<Finding> findings = new ArrayList<>();
@@ -80,7 +82,7 @@ public final class Applier {
   private boolean aborted;
 
   public Applier(CedarClient client, Ledger ledger, String constraintFolderId, String fieldFolderId,
-                 Path snapshotDirectory, int maxFailures) {
+                 @Nullable Path snapshotDirectory, int maxFailures) {
     this.client = Objects.requireNonNull(client);
     this.ledger = Objects.requireNonNull(ledger);
     this.constraintFolderId = Objects.requireNonNull(constraintFolderId);
@@ -138,17 +140,27 @@ public final class Applier {
     try {
       switch (domain.action) {
         case REUSE -> {
-          targets.put(domain.key, new Target(domain.targetId, domain.targetVersion));
-          outcome(subject, "REUSE", "unchanged", domain.targetId, domain.targetVersion, null);
+          String targetId = Objects.requireNonNull(domain.targetId, "A reused domain names its revision");
+          String targetVersion = Objects.requireNonNull(domain.targetVersion, "A reused domain names its version");
+          if (domain.recovered && domain.mapping.hasCodeCollisions()) {
+            // Recovery establishes a baseline for subsequent imports, never a historical answer mapping.
+            ledger.putDomain(new DomainEntry(domain.key.publicId(), domain.key.version(), domain.mapping.mappedDigest(),
+                targetId, targetVersion, "published", domain.predecessorId, domain.mapping.collisionDigest()),
+                "code-history-recovered");
+          }
+          targets.put(domain.key, new Target(targetId, targetVersion));
+          outcome(subject, "REUSE", "unchanged", targetId, targetVersion, null);
         }
         case CREATE -> create(domain);
         case REVISE -> revise(domain);
-        case PUBLISH_DRAFT -> publishDraft(domain, domain.draftId, domain.predecessorId);
+        case PUBLISH_DRAFT -> publishDraft(domain,
+            Objects.requireNonNull(domain.draftId, "A draft to publish is named"), domain.predecessorId);
         case NONE -> outcome(subject, "NONE", "skipped", null, null, domain.reasonCode);
         default -> throw new IllegalStateException("Unknown action " + domain.action);
       }
     } catch (CedarCallException | VerificationException e) {
-      fail(subject, domain.action.name(), "domain-write-failed", e.getMessage());
+      // Both exceptions are always constructed with a message.
+      fail(subject, domain.action.name(), "domain-write-failed", Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
     } catch (IOException e) {
       throw new UncheckedIOException("The ledger could not be saved; stop and inspect it before retrying", e);
     }
@@ -160,7 +172,7 @@ public final class Applier {
     yaml.put("type", "value-constraint");
     yaml.put("name", mapping.name());
     yaml.put("description", mapping.description());
-    yaml.setAll(mapping.rules().deepCopy());
+    yaml.setAll(mapping.mappedRules().deepCopy());
     Versioned draft = client.createValueConstraint(constraintFolderId, YamlEmitter.write(yaml));
     writes++;
     String id = draft.id();
@@ -181,26 +193,28 @@ public final class Applier {
       throw new VerificationException("The predecessor revision " + domain.predecessorKey
           + " was not published in this run.");
     }
-    String draftId = client.createDraftSuccessor(predecessor, domain.newVersion, constraintFolderId);
+    String draftId = client.createDraftSuccessor(predecessor, newVersion(domain), constraintFolderId);
     writes++;
     ledger.putDomain(entry(domain, draftId, "draft", predecessor), "constraint-successor-created");
     publishDraft(domain, draftId, predecessor);
   }
 
-  private void publishDraft(DomainPlan domain, String draftId, String predecessor)
+  private void publishDraft(DomainPlan domain, String draftId, @Nullable String predecessor)
       throws CedarCallException, IOException, VerificationException {
     DomainMapping mapping = domain.mapping;
+    String digest = mapping.mappedDigest();
+    String newVersion = newVersion(domain);
     Versioned draft = client.getValueConstraint(draftId);
     String status = draft.body().path("bibo:status").asText();
     if (Inventory.PUBLISHED.equals(status)) {
       throw new VerificationException("Revision " + draftId + " is already published; it cannot be rewritten.");
     }
-    if (!mapping.ruleDigest().equals(Canonical.ruleDigest(draft.body().get("_valueConstraints")))
+    if (!digest.equals(Canonical.ruleDigest(draft.body().get("_valueConstraints")))
         || !mapping.name().equals(draft.body().path("schema:name").asText())) {
       ObjectNode body = draft.body().deepCopy();
       body.put("schema:name", mapping.name());
       body.put("schema:description", mapping.description());
-      body.set("_valueConstraints", mapping.rules().deepCopy());
+      body.set("_valueConstraints", mapping.mappedRules().deepCopy());
       draft = client.replaceValueConstraint(draftId, body, draft.etag());
       writes++;
       if (draft.etag() == null || draft.body().path("_valueConstraints").isMissingNode()) {
@@ -208,28 +222,34 @@ public final class Applier {
       }
     }
     String stored = Canonical.ruleDigest(draft.body().get("_valueConstraints"));
-    if (!mapping.ruleDigest().equals(stored)) {
+    if (!digest.equals(stored)) {
       throw new VerificationException("Draft " + draftId + " stores rule digest " + stored + ", not "
-          + mapping.ruleDigest() + ". It is left unpublished.");
+          + digest + ". It is left unpublished.");
     }
-    Versioned published = client.publishValueConstraint(draftId, domain.newVersion, draft.etag());
+    Versioned published = client.publishValueConstraint(draftId, newVersion, draft.etag());
     writes++;
     JsonNode body = published.body();
     if (!Inventory.PUBLISHED.equals(body.path("bibo:status").asText())
-        || !domain.newVersion.equals(body.path("pav:version").asText())
-        || !mapping.ruleDigest().equals(Canonical.ruleDigest(body.get("_valueConstraints")))) {
+        || !newVersion.equals(body.path("pav:version").asText())
+        || !digest.equals(Canonical.ruleDigest(body.get("_valueConstraints")))) {
       throw new VerificationException("Revision " + draftId + " did not read back as published version "
-          + domain.newVersion + " with the planned rules.");
+          + newVersion + " with the planned rules.");
     }
-    ledger.putDomain(new DomainEntry(domain.key.publicId(), domain.key.version(), mapping.ruleDigest(), draftId,
-        domain.newVersion, "published", predecessor), "constraint-published");
-    targets.put(domain.key, new Target(draftId, domain.newVersion));
-    outcome(domain.key.subject(), domain.action.name(), "published", draftId, domain.newVersion, null);
+    ledger.putDomain(new DomainEntry(domain.key.publicId(), domain.key.version(), digest, draftId,
+        newVersion, "published", predecessor, domain.mapping.collisionDigest()), "constraint-published");
+    targets.put(domain.key, new Target(draftId, newVersion));
+    outcome(domain.key.subject(), domain.action.name(), "published", draftId, newVersion, null);
   }
 
-  private static DomainEntry entry(DomainPlan domain, String id, String status, String predecessor) {
-    return new DomainEntry(domain.key.publicId(), domain.key.version(), domain.mapping.ruleDigest(), id,
-        domain.newVersion, status, predecessor);
+  private static DomainEntry entry(DomainPlan domain, String id, String status, @Nullable String predecessor) {
+    return new DomainEntry(domain.key.publicId(), domain.key.version(), domain.mapping.mappedDigest(), id,
+        domain.newVersion, status, predecessor, domain.mapping.collisionDigest());
+  }
+
+  // A domain the plan creates, revises, publishes or binds to is always mapped, with a version to publish.
+
+  private static String newVersion(DomainPlan domain) {
+    return Objects.requireNonNull(domain.newVersion, "A domain to publish has a new version");
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -242,8 +262,9 @@ public final class Applier {
           : "skipped", field.existingId, field.existingVersion, field.reasonCode);
       return;
     }
-    Target target = targets.get(field.domainKey);
-    DomainPlan domain = plan.domain(field.domainKey);
+    DomainKey domainKey = field.domainKey;
+    Target target = domainKey == null ? null : targets.get(domainKey);
+    DomainPlan domain = domainKey == null ? null : plan.domain(domainKey);
     if (target == null || domain == null) {
       String detail = "Value domain " + field.domainKey + " was not published in this run. "
           + (field.existingId == null ? "No field was created." : "Field " + field.existingId + " is retained.");
@@ -252,23 +273,30 @@ public final class Applier {
           "domain-not-available");
       return;
     }
+    DomainMapping mapping = domain.mapping;
     try {
       switch (field.action) {
-        case CREATE_BOUND -> createBound(field, target, domain.mapping);
-        case UPDATE_DRAFT -> bindDraft(field, field.existingId, target, domain.mapping, field.existingId,
-            field.existingVersion, true);
+        case CREATE_BOUND -> createBound(field, target, mapping);
+        case UPDATE_DRAFT -> {
+          String existingId = existingId(field);
+          bindDraft(field, existingId, target, mapping, existingId, field.existingVersion, true);
+        }
         case SUCCESSOR_AND_BIND -> {
-          String draftId = client.createDraftSuccessor(field.existingId, field.publishVersion, fieldFolderId);
+          String existingId = existingId(field);
+          String draftId = client.createDraftSuccessor(existingId,
+              Objects.requireNonNull(field.publishVersion, "A successor field has a version to publish"),
+              fieldFolderId);
           writes++;
-          ledger.putField(fieldEntry(field, draftId, field.publishVersion, "created", target, field.existingId,
+          ledger.putField(fieldEntry(field, draftId, field.publishVersion, "created", target, existingId,
               field.existingVersion, null), "field-successor-created");
-          bindDraft(field, draftId, target, domain.mapping, field.existingId, field.existingVersion, false);
+          bindDraft(field, draftId, target, mapping, existingId, field.existingVersion, false);
         }
         case PUBLISH_BOUND_DRAFT -> {
           // Resumes a field whose creation was interrupted: complete its metadata if needed, then publish.
-          Versioned draft = completeMetadata(field, field.existingId, client.getField(field.existingId));
-          publishAndVerify(field, field.existingId, draft.etag(), target, domain.mapping, null, null, null);
-          attachCategories(field, field.existingId);
+          String existingId = existingId(field);
+          Versioned draft = completeMetadata(field, existingId, client.getField(existingId));
+          publishAndVerify(field, existingId, draft.etag(), target, mapping, null, null, null);
+          attachCategories(field, existingId);
         }
         default -> throw new IllegalStateException("Unexpected field action " + field.action);
       }
@@ -369,7 +397,7 @@ public final class Applier {
   }
 
   private void bindDraft(FieldPlan field, String draftId, Target target, DomainMapping mapping,
-                         String predecessorId, String predecessorVersion, boolean inPlace)
+                         String predecessorId, @Nullable String predecessorVersion, boolean inPlace)
       throws CedarCallException, IOException, VerificationException {
     Versioned draft = client.getField(draftId);
     if (Inventory.PUBLISHED.equals(draft.body().path("bibo:status").asText())) {
@@ -388,8 +416,9 @@ public final class Applier {
         inPlace ? null : predecessorVersion, snapshot);
   }
 
-  private void publishAndVerify(FieldPlan field, String id, String etag, Target target, DomainMapping mapping,
-                                String predecessorId, String predecessorVersion, String snapshot)
+  private void publishAndVerify(FieldPlan field, String id, @Nullable String etag, Target target,
+                                DomainMapping mapping, @Nullable String predecessorId,
+                                @Nullable String predecessorVersion, @Nullable String snapshot)
       throws CedarCallException, IOException, VerificationException {
     Versioned stored;
     if (field.publishVersion != null) {
@@ -430,14 +459,15 @@ public final class Applier {
       if (!TemporalFields.isTemporalField(body)) {
         problems.add("The bound field is not a temporal field: " + body.path(TemporalFields.UI) + ".");
       }
-      String type = mapping.rules().path("datatype").asText();
+      String type = mapping.mappedRules().path("datatype").asText();
       String granularity = body.path(TemporalFields.UI).path(TemporalFields.UI_GRANULARITY).asText(null);
       if (granularity != null && !TemporalFields.allowsGranularity(type, granularity)) {
         problems.add("The field shows granularity " + granularity + ", which a " + type + " field cannot show.");
       }
     } else if (TemporalFields.hasTemporalTrait(body)) {
       problems.add("The bound field presents temporal answers, but its definition is "
-          + mapping.kind().name().toLowerCase(Locale.ROOT) + ".");
+          + Objects.requireNonNull(mapping.kind(), "A mapped domain has a kind").name().toLowerCase(Locale.ROOT)
+          + ".");
     }
     return problems;
   }
@@ -463,7 +493,7 @@ public final class Applier {
     return body;
   }
 
-  private String snapshot(FieldPlan field, JsonNode original) throws IOException {
+  private @Nullable String snapshot(FieldPlan field, JsonNode original) throws IOException {
     if (snapshotDirectory == null) {
       return null;
     }
@@ -477,16 +507,23 @@ public final class Applier {
     return name;
   }
 
-  private static FieldEntry fieldEntry(FieldPlan field, String id, String version, String stage, Target target,
-                                       String predecessorId, String predecessorVersion, String snapshot) {
+  private static FieldEntry fieldEntry(FieldPlan field, String id, @Nullable String version, String stage,
+                                       Target target, @Nullable String predecessorId,
+                                       @Nullable String predecessorVersion, @Nullable String snapshot) {
     return new FieldEntry(field.cdePublicId, field.cdeVersion, id, version, stage, target.id(), target.version(),
         predecessorId, predecessorVersion, snapshot);
+  }
+
+  /** The field an update, successor or resumed publication starts from. The plan names it for these actions. */
+  private static String existingId(FieldPlan field) {
+    return Objects.requireNonNull(field.existingId, "The plan names the existing field");
   }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Bookkeeping
 
-  private void outcome(String subject, String action, String result, String id, String version, String detail) {
+  private void outcome(String subject, String action, String result, @Nullable String id, @Nullable String version,
+                       @Nullable String detail) {
     ObjectNode n = outcomes.addObject();
     n.put("action", action);
     n.put("detail", detail);

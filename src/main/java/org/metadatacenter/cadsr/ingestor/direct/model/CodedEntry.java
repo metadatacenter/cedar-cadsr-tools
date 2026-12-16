@@ -3,6 +3,7 @@ package org.metadatacenter.cadsr.ingestor.direct.model;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 
@@ -26,7 +27,7 @@ import java.util.List;
  * @param legacyValueIds       the identifiers the legacy ontology importer derived for the rows with this code;
  *                             existing answers may carry them. Empty when they cannot be computed. Duplicate rows
  *                             that differ in any legacy-hashed detail produce more than one identifier
- * @param sourceOrder          the position of the first row with this code
+ * @param sourceOrder          the first contributing row (first current row for a resolved collision)
  * @param member               whether the code belongs to the published definition. A retired code is kept in the
  *                             crosswalk but is not a member when the import excludes retired codes
  */
@@ -34,14 +35,14 @@ public record CodedEntry(
     String code,
     String iri,
     String label,
-    String meaningDescription,
-    String valueMeaningId,
-    String valueMeaningVersion,
+    @Nullable String meaningDescription,
+    @Nullable String valueMeaningId,
+    @Nullable String valueMeaningVersion,
     List<String> concepts,
-    String conceptsRaw,
-    String conceptOrigin,
-    String beginDate,
-    String endDate,
+    @Nullable String conceptsRaw,
+    @Nullable String conceptOrigin,
+    @Nullable String beginDate,
+    @Nullable String endDate,
     List<String> alternateDefinitions,
     List<String> legacyValueIds,
     int sourceOrder,

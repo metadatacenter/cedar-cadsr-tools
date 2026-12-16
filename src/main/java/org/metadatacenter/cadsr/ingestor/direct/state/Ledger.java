@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainKey;
 import org.metadatacenter.cadsr.ingestor.direct.model.Versions;
 
@@ -20,9 +21,12 @@ import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -41,10 +45,19 @@ public final class Ledger {
   /**
    * The CEDAR revision that holds the definition of one domain key.
    *
-   * @param status {@code draft} or {@code published}
+   * @param cedarVersion  the CEDAR version of the revision, or null when the ledger does not record one
+   * @param collisionDigest the order-independent hash of source meaning histories for repeated codes, when present
+   * @param status        {@code draft} or {@code published}
+   * @param predecessorId the revision this one succeeds, or null for the first revision of a series
    */
   public record DomainEntry(String publicId, String version, String ruleDigest, String constraintId,
-                            String cedarVersion, String status, String predecessorId) {
+                            @Nullable String cedarVersion, String status, @Nullable String predecessorId,
+                            @Nullable String collisionDigest) {
+    public DomainEntry(String publicId, String version, String ruleDigest, String constraintId,
+                       @Nullable String cedarVersion, String status, @Nullable String predecessorId) {
+      this(publicId, version, ruleDigest, constraintId, cedarVersion, status, predecessorId, null);
+    }
+
     public DomainKey key() {
       return new DomainKey(publicId, version);
     }
@@ -57,12 +70,17 @@ public final class Ledger {
   /**
    * The CEDAR field revision the importer last wrote for one CDE key.
    *
-   * @param stage one of {@code created}, {@code bound}, {@code published}, {@code verified} or
-   *              {@code verification-failed}
+   * @param fieldVersion       the version CEDAR reported for the field, or null when it reported none
+   * @param stage              one of {@code created}, {@code bound}, {@code published}, {@code verified} or
+   *                           {@code verification-failed}
+   * @param predecessorId      the published field this revision succeeds, or null
+   * @param predecessorVersion the version of that predecessor, or null
+   * @param snapshotFile       the snapshot of a field bound in place, or null
    */
-  public record FieldEntry(String cdePublicId, String cdeVersion, String fieldId, String fieldVersion, String stage,
-                           String constraintId, String constraintVersion, String predecessorId,
-                           String predecessorVersion, String snapshotFile) {
+  public record FieldEntry(String cdePublicId, String cdeVersion, String fieldId, @Nullable String fieldVersion,
+                           String stage, String constraintId, String constraintVersion,
+                           @Nullable String predecessorId, @Nullable String predecessorVersion,
+                           @Nullable String snapshotFile) {
     public String cdeKey() {
       return cdePublicId + "v" + cdeVersion;
     }
@@ -73,15 +91,17 @@ public final class Ledger {
 
   private static final ObjectMapper LINES = new ObjectMapper()
       .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-  private record Change(ObjectNode event, DomainEntry domain, FieldEntry field) {}
+  private record Change(ObjectNode event, @Nullable DomainEntry domain, @Nullable FieldEntry field) {}
 
-  private final Path path;
+  /** The ledger file, or null for an in-memory ledger. */
+  private final @Nullable Path path;
   private final Map<String, Map<String, DomainEntry>> byPublicId = new TreeMap<>();
+  private final Set<String> codeHistory = new HashSet<>();
   private final Map<String, DomainEntry> domains = new TreeMap<>();
   private final Map<String, FieldEntry> fields = new TreeMap<>();
   private final List<ObjectNode> events = new ArrayList<>();
 
-  private Ledger(Path path) {
+  private Ledger(@Nullable Path path) {
     this.path = path;
   }
 
@@ -98,19 +118,22 @@ public final class Ledger {
       if (!FORMAT.equals(root.path("format").asText())) {
         throw new IOException("Unrecognized ledger format in " + path + ": " + root.path("format").asText());
       }
-      root.path("domains").fields().forEachRemaining(e -> {
-        JsonNode d = e.getValue();
-        ledger.index(new DomainEntry(text(d, "publicId"), text(d, "version"),
-            text(d, "ruleDigest"), text(d, "constraintId"), text(d, "cedarVersion"), text(d, "status"),
-            text(d, "predecessorId")));
-      });
-      root.path("fields").fields().forEachRemaining(e -> {
+      var domainNodes = root.path("domains").fields();
+      while (domainNodes.hasNext()) {
+        JsonNode d = domainNodes.next().getValue();
+        ledger.index(new DomainEntry(required(path, d, "publicId"), required(path, d, "version"),
+            required(path, d, "ruleDigest"), required(path, d, "constraintId"), text(d, "cedarVersion"),
+            required(path, d, "status"), text(d, "predecessorId"), text(d, "collisionDigest")));
+      }
+      var fieldNodes = root.path("fields").fields();
+      while (fieldNodes.hasNext()) {
+        var e = fieldNodes.next();
         JsonNode f = e.getValue();
-        ledger.fields.put(e.getKey(), new FieldEntry(text(f, "cdePublicId"), text(f, "cdeVersion"),
-            text(f, "fieldId"), text(f, "fieldVersion"), text(f, "stage"), text(f, "constraintId"),
-            text(f, "constraintVersion"), text(f, "predecessorId"), text(f, "predecessorVersion"),
-            text(f, "snapshotFile")));
-      });
+        ledger.fields.put(e.getKey(), new FieldEntry(required(path, f, "cdePublicId"),
+            required(path, f, "cdeVersion"), required(path, f, "fieldId"), text(f, "fieldVersion"),
+            required(path, f, "stage"), required(path, f, "constraintId"), required(path, f, "constraintVersion"),
+            text(f, "predecessorId"), text(f, "predecessorVersion"), text(f, "snapshotFile")));
+      }
       for (JsonNode event : root.path("events")) {
         ledger.events.add((ObjectNode) event);
       }
@@ -119,13 +142,20 @@ public final class Ledger {
     return ledger;
   }
 
+  /** Historical bindings must not be reassigned just because the new export no longer repeats a code. */
+  public boolean hasCodeHistory(@Nullable String constraintId) {
+    return constraintId != null && codeHistory.contains(constraintId);
+  }
+
   private void index(DomainEntry entry) {
+    if (entry.collisionDigest() != null) codeHistory.add(entry.constraintId());
     domains.put(entry.key().asString(), entry);
     byPublicId.computeIfAbsent(entry.publicId(), ignored -> new TreeMap<>()).put(entry.version(), entry);
   }
 
   private Path journal() {
-    return path.resolveSibling(path.getFileName() + ".pending");
+    Path file = Objects.requireNonNull(path, "An in-memory ledger has no journal");
+    return file.resolveSibling(file.getFileName() + ".pending");
   }
 
   // Sync only the changed entry before the next remote operation. Rewriting the full catalog
@@ -163,8 +193,11 @@ public final class Ledger {
         // A crash after checkpoint replacement but before journal removal can repeat an event.
         if (seq > 0 && seq <= events.size() && events.get(seq - 1).equals(change.event())) continue;
         if (seq != events.size() + 1) throw new IOException("Inconsistent import history in " + journal());
-        if (change.domain() != null) index(change.domain());
-        else fields.put(change.field().cdeKey(), change.field());
+        DomainEntry domain = change.domain();
+        FieldEntry field = change.field();
+        // The check above admits exactly one of the two.
+        if (domain != null) index(domain);
+        else if (field != null) fields.put(field.cdeKey(), field);
         events.add(change.event());
       }
     }
@@ -216,7 +249,7 @@ public final class Ledger {
     events.add(change);
   }
 
-  private ObjectNode event(String operation, String subject, String id, String version) {
+  private ObjectNode event(String operation, String subject, String id, @Nullable String version) {
     ObjectNode event = F.objectNode();
     event.put("seq", events.size() + 1);
     event.put("at", Instant.now().toString());
@@ -238,6 +271,7 @@ public final class Ledger {
       n.put("predecessorId", e.predecessorId());
       n.put("publicId", e.publicId());
       n.put("ruleDigest", e.ruleDigest());
+      if (e.collisionDigest() != null) n.put("collisionDigest", e.collisionDigest());
       n.put("status", e.status());
       n.put("version", e.version());
     });
@@ -292,8 +326,17 @@ public final class Ledger {
     if (path != null && Files.exists(journal())) save();
   }
 
-  private static String text(JsonNode node, String name) {
+  private static @Nullable String text(JsonNode node, String name) {
     JsonNode value = node.get(name);
     return value == null || value.isNull() ? null : value.asText();
+  }
+
+  /** A value every entry records. The ledger never writes an entry without it. */
+  private static String required(Path source, JsonNode node, String name) throws IOException {
+    String value = text(node, name);
+    if (value == null) {
+      throw new IOException("A ledger entry in " + source + " has no " + name + ".");
+    }
+    return value;
   }
 }

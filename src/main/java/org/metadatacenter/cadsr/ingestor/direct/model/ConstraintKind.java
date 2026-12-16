@@ -1,5 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct.model;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.Set;
 
 /**
@@ -21,18 +23,18 @@ public enum ConstraintKind {
   /** The datatypes of a temporal definition, spelled exactly as CEDAR spells them. */
   public static final Set<String> TEMPORAL_DATATYPES = Set.of("xsd:date", "xsd:time", "xsd:dateTime");
 
-  private final String fixedDatatype;
+  private final @Nullable String fixedDatatype;
   private final String fieldType;
   private final String instanceKey;
 
-  ConstraintKind(String fixedDatatype, String fieldType, String instanceKey) {
+  ConstraintKind(@Nullable String fixedDatatype, String fieldType, String instanceKey) {
     this.fixedDatatype = fixedDatatype;
     this.fieldType = fieldType;
     this.instanceKey = instanceKey;
   }
 
   /** The datatype of every definition of this kind, or null when it varies, as for numbers and temporal values. */
-  public String fixedDatatype() {
+  public @Nullable String fixedDatatype() {
     return fixedDatatype;
   }
 

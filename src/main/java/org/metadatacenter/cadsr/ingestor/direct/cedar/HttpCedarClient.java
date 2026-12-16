@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.id.CedarResourceAddress;
 
 import java.io.IOException;
@@ -109,7 +110,7 @@ public final class HttpCedarClient implements CedarClient {
   }
 
   @Override
-  public JsonNode getCategoryTree() throws CedarCallException {
+  public @Nullable JsonNode getCategoryTree() throws CedarCallException {
     try {
       return send("GET", "/categories/tree", null, null, null, true).body();
     } catch (CedarCallException e) {
@@ -129,12 +130,14 @@ public final class HttpCedarClient implements CedarClient {
   }
 
   @Override
-  public Versioned replaceValueConstraint(String id, JsonNode body, String etag) throws CedarCallException {
+  public Versioned replaceValueConstraint(String id, JsonNode body, @Nullable String etag)
+      throws CedarCallException {
     return send("PUT", "/value-constraints/" + encode(id), JSON, write(body), etag, false);
   }
 
   @Override
-  public Versioned publishValueConstraint(String id, String newVersion, String etag) throws CedarCallException {
+  public Versioned publishValueConstraint(String id, String newVersion, @Nullable String etag)
+      throws CedarCallException {
     ObjectNode body = mapper.createObjectNode().put("newVersion", newVersion);
     send("PATCH", "/value-constraints/" + encode(id) + "/publication", JSON, write(body), etag, false);
     return getValueConstraint(id);
@@ -146,12 +149,12 @@ public final class HttpCedarClient implements CedarClient {
   }
 
   @Override
-  public Versioned replaceField(String id, JsonNode body, String etag) throws CedarCallException {
+  public Versioned replaceField(String id, JsonNode body, @Nullable String etag) throws CedarCallException {
     return send("PUT", "/template-fields/" + encode(id), JSON, write(body), etag, false);
   }
 
   @Override
-  public Versioned publishField(String id, String newVersion, String etag) throws CedarCallException {
+  public Versioned publishField(String id, String newVersion, @Nullable String etag) throws CedarCallException {
     ObjectNode body = mapper.createObjectNode().put("newVersion", newVersion);
     send("PATCH", "/template-fields/" + encode(id) + "/publication", JSON, write(body), etag, false);
     return getField(id);
@@ -185,8 +188,8 @@ public final class HttpCedarClient implements CedarClient {
   // ---------------------------------------------------------------------------------------------------------------
   // Transport
 
-  private Versioned send(String method, String route, String contentType, String body, String etag,
-                         boolean retry) throws CedarCallException {
+  private Versioned send(String method, String route, @Nullable String contentType, @Nullable String body,
+                         @Nullable String etag, boolean retry) throws CedarCallException {
     URI target = URI.create(guard.base() + route);
     guard.check(method, target);
     int attempts = retry ? 3 : 1;
@@ -210,8 +213,8 @@ public final class HttpCedarClient implements CedarClient {
     throw last;
   }
 
-  private Versioned once(String method, String route, URI target, String contentType, String body, String etag)
-      throws CedarCallException {
+  private Versioned once(String method, String route, URI target, @Nullable String contentType,
+                         @Nullable String body, @Nullable String etag) throws CedarCallException {
     HttpRequest.Builder builder = HttpRequest.newBuilder(target)
         .timeout(timeout)
         .header("Accept", JSON)

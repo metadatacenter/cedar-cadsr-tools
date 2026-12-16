@@ -1,6 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct.cedar;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 
@@ -11,8 +12,8 @@ import java.util.List;
 public interface CedarClient {
 
   /** An artifact body together with the entity tag that guards the next conditional write. */
-  record Versioned(JsonNode body, String etag) {
-    public String id() {
+  record Versioned(JsonNode body, @Nullable String etag) {
+    public @Nullable String id() {
       return body.path("@id").asText(null);
     }
   }
@@ -32,26 +33,26 @@ public interface CedarClient {
   Versioned getField(String id) throws CedarCallException;
 
   /** The category tree, or null when the deployment has none. */
-  JsonNode getCategoryTree() throws CedarCallException;
+  @Nullable JsonNode getCategoryTree() throws CedarCallException;
 
   // Writes to value constraints
 
   /** Creates a draft definition from minimal YAML and returns it with its minted identity at version 0.0.1. */
   Versioned createValueConstraint(String folderId, String yaml) throws CedarCallException;
 
-  Versioned replaceValueConstraint(String id, JsonNode body, String etag) throws CedarCallException;
+  Versioned replaceValueConstraint(String id, JsonNode body, @Nullable String etag) throws CedarCallException;
 
   /** Publishes a draft definition at the given version and returns the published revision. */
-  Versioned publishValueConstraint(String id, String newVersion, String etag) throws CedarCallException;
+  Versioned publishValueConstraint(String id, String newVersion, @Nullable String etag) throws CedarCallException;
 
   // Writes to fields
 
   /** Creates a draft field from minimal YAML, which may contain a {@code constraint} binding. */
   Versioned createField(String folderId, String yaml) throws CedarCallException;
 
-  Versioned replaceField(String id, JsonNode body, String etag) throws CedarCallException;
+  Versioned replaceField(String id, JsonNode body, @Nullable String etag) throws CedarCallException;
 
-  Versioned publishField(String id, String newVersion, String etag) throws CedarCallException;
+  Versioned publishField(String id, String newVersion, @Nullable String etag) throws CedarCallException;
 
   // Commands
 

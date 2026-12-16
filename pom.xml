@@ -23,6 +23,7 @@
   </scm>
 
   <properties>
+    <nullaway.annotated.packages>org.metadatacenter.cadsr.ingestor.direct</nullaway.annotated.packages>
     <!-- Line coverage measured on 2026-10-19: 91.2%. The build fails below this floor. -->
     <cedar.coverage.line.minimum>0.89</cedar.coverage.line.minimum>
     <!-- Branch coverage measured on 2026-10-26: 78.7%. The build fails below this floor. -->

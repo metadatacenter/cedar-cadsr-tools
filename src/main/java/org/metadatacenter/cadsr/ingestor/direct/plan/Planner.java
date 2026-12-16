@@ -1,6 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct.plan;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.jspecify.annotations.Nullable;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -77,7 +78,7 @@ public final class Planner {
   }
 
   /** The latest CEDAR revision of a domain's series, existing or planned in this run. */
-  private record Head(String id, DomainKey plannedKey, String version) {
+  private record Head(@Nullable String id, @Nullable DomainKey plannedKey, String version) {
   }
 
   public ImportPlan plan(CadsrXmlReader.ReadResult source, Inventory inventory, Ledger ledger) {
@@ -111,7 +112,7 @@ public final class Planner {
     for (Map.Entry<CdeKey, List<SourceCde>> entry : byCde.entrySet()) {
       for (SourceCde cde : entry.getValue()) {
         DomainKey key = domainKey(cde);
-        if (key == null) {
+        if (key == null || cde.valueDomain() == null) {
           continue;
         }
         domainRecords.computeIfAbsent(key, k -> new LinkedHashMap<>())
@@ -151,8 +152,6 @@ public final class Planner {
   // Domains
 
   private DomainPlan mapDomain(DomainKey key, List<SourceValueDomain> records, Set<Finding> findings) {
-    DomainPlan plan = new DomainPlan();
-    plan.key = key;
     List<DomainMapping> mappings = new ArrayList<>();
     for (SourceValueDomain record : records) {
       DomainMapping mapping = mapper.map(record);
@@ -161,19 +160,20 @@ public final class Planner {
     }
     Set<String> outcomes = new LinkedHashSet<>();
     for (DomainMapping mapping : mappings) {
-      outcomes.add(mapping.isMapped() ? mapping.ruleDigest() : "unsupported:" + mapping.reasonCode());
+      String result = mapping.isMapped() ? mapping.ruleDigest() : "unsupported:" + mapping.reasonCode();
+      outcomes.add(mapping.hasCodeCollisions() ? result + "/" + mapping.collisionDigest() : result);
     }
     DomainMapping first = mappings.get(0);
+    DomainPlan plan = new DomainPlan(key, first);
     if (outcomes.size() > 1) {
       plan.state = DomainState.CONFLICT;
       plan.mapping = mappings.stream().filter(DomainMapping::isMapped).findFirst().orElse(first);
       plan.reasonCode = "conflicting-domain-records";
-      plan.reasonDetail = records.size() + " records of this domain version assert different rules " + outcomes
+      plan.reasonDetail = records.size() + " records of this domain version assert different rules or code histories " + outcomes
           + ". No record wins.";
       findings.add(Finding.error(plan.reasonCode, key.subject(), plan.reasonDetail));
       return plan;
     }
-    plan.mapping = first;
     if (mappings.size() > 1) {
       Set<String> metadata = new LinkedHashSet<>();
       mappings.forEach(m -> metadata.add(m.name() + "|" + m.description()));
@@ -182,13 +182,11 @@ public final class Planner {
             "Records of this domain version share rules but differ in name or definition. The first is used."));
       }
     }
-    if (first.isMapped()) {
-      plan.state = DomainState.MAPPED;
-    } else {
-      plan.state = DomainState.UNSUPPORTED;
+    if (!first.isMapped()) {
       plan.reasonCode = first.reasonCode();
       plan.reasonDetail = first.reasonDetail();
-      findings.add(Finding.error(first.reasonCode(), key.subject(), first.reasonDetail()));
+      findings.add(Finding.error(Objects.requireNonNull(first.reasonCode()), key.subject(),
+          Objects.requireNonNull(first.reasonDetail())));
     }
     return plan;
   }
@@ -201,7 +199,6 @@ public final class Planner {
         continue;
       }
       DomainKey key = plan.key;
-      String digest = plan.mapping.ruleDigest();
       Head head = heads.computeIfAbsent(key.publicId(), id -> ledgerHead(ledger, id));
       Optional<DomainEntry> recorded = ledger.domain(key);
       if (recorded.isPresent()) {
@@ -224,28 +221,36 @@ public final class Planner {
             "The ledger had no entry. Revision " + (plan.targetId != null ? plan.targetId : plan.draftId)
                 + " carries this domain key in its name and has identical rules, so it is adopted."));
       }
-      if (digest == null) {
-        throw new IllegalStateException("A mapped domain has no digest: " + key);
-      }
     }
   }
 
-  private static Head ledgerHead(Ledger ledger, String domainPublicId) {
+  private static @Nullable Head ledgerHead(Ledger ledger, String domainPublicId) {
     List<DomainEntry> series = ledger.series(domainPublicId);
     if (series.isEmpty()) {
       return null;
     }
     DomainEntry last = series.get(series.size() - 1);
-    return new Head(last.constraintId(), null, last.cedarVersion());
+    return new Head(last.constraintId(), null, Objects.requireNonNull(last.cedarVersion()));
   }
 
   private static void planFromLedger(DomainPlan plan, DomainEntry entry, Inventory inventory,
                                      Set<Finding> findings) {
-    String digest = plan.mapping.ruleDigest();
+    String digest = plan.mapping.mappedDigest();
+    if (entry.cedarVersion() == null) {
+      stop(plan, DomainState.BLOCKED, "ledger-version-missing",
+          "The ledger cannot identify the target CEDAR version of revision " + entry.constraintId() + ".", findings);
+      return;
+    }
     if (!digest.equals(entry.ruleDigest())) {
       stop(plan, DomainState.CONFLICT, "same-version-body-changed", "Revision " + entry.constraintId()
           + " already holds this source version with rule digest " + entry.ruleDigest() + ", but the export now "
           + "states " + digest + ". Same source version, different rules: nothing is published.", findings);
+      return;
+    }
+    if (!Objects.equals(entry.collisionDigest(), plan.mapping.collisionDigest())) {
+      stop(plan, DomainState.CONFLICT, "same-version-code-history-changed",
+          "Code meanings changed for the same source revision. Review the current and prior export before reusing it.",
+          findings);
       return;
     }
     ConstraintRecord record = inventory.constraint(entry.constraintId());
@@ -255,7 +260,7 @@ public final class Planner {
       return;
     }
     if (entry.published()) {
-      if (inventory.live() && (!record.published() || !Objects.equals(record.version(), entry.cedarVersion())
+      if (record != null && (!record.published() || !Objects.equals(record.version(), entry.cedarVersion())
           || !digest.equals(record.ruleDigest()))) {
         stop(plan, DomainState.BLOCKED, "ledger-target-differs", "Revision " + entry.constraintId()
             + " no longer matches the ledger: status " + record.status() + ", version " + record.version()
@@ -267,7 +272,7 @@ public final class Planner {
       plan.targetVersion = entry.cedarVersion();
       return;
     }
-    if (inventory.live() && record.published()) {
+    if (record != null && record.published()) {
       if (digest.equals(record.ruleDigest())) {
         plan.action = DomainAction.REUSE;
         plan.targetId = record.id();
@@ -279,7 +284,7 @@ public final class Planner {
       }
       return;
     }
-    if (inventory.live() && !digest.equals(record.ruleDigest())) {
+    if (record != null && !digest.equals(record.ruleDigest())) {
       // The ledger proves this run's predecessor created the draft, for example a successor interrupted before its
       // rules were replaced. Applying rewrites the rules and verifies them before publishing.
       findings.add(Finding.info("draft-rules-pending", plan.key.subject(), "Draft " + entry.constraintId()
@@ -291,8 +296,8 @@ public final class Planner {
     plan.predecessorId = entry.predecessorId();
   }
 
-  private static void planFromInventory(DomainPlan plan, Head head, Inventory inventory, Set<Finding> findings) {
-    String digest = plan.mapping.ruleDigest();
+  private static void planFromInventory(DomainPlan plan, @Nullable Head head, Inventory inventory, Set<Finding> findings) {
+    String digest = plan.mapping.mappedDigest();
     List<ConstraintRecord> named = inventory.constraintsNamedFor(plan.key);
     List<ConstraintRecord> same = new ArrayList<>();
     for (ConstraintRecord record : named) {
@@ -301,6 +306,11 @@ public final class Planner {
       }
     }
     if (!same.isEmpty()) {
+      if (same.stream().anyMatch(record -> record.published() && record.version() == null)) {
+        stop(plan, DomainState.BLOCKED, "inventory-version-missing",
+            "A matching published revision has no CEDAR version. It cannot be used as a binding.", findings);
+        return;
+      }
       Optional<ConstraintRecord> published = same.stream().filter(ConstraintRecord::published)
           .min(Comparator.comparing(ConstraintRecord::version, Versions::compareCedar));
       if (published.isPresent()) {
@@ -353,9 +363,7 @@ public final class Planner {
 
   private FieldPlan planField(SourceCde cde, boolean conflicting, Map<DomainKey, DomainPlan> domains,
                               Inventory inventory, Ledger ledger, Set<Finding> findings) {
-    FieldPlan plan = new FieldPlan();
-    plan.cdePublicId = cde.publicId();
-    plan.cdeVersion = cde.version();
+    FieldPlan plan = new FieldPlan(cde.publicId(), cde.version(), FieldAction.UNCONVERTED);
     plan.domainKey = domainKey(cde);
     String label = cde.longName() != null ? cde.longName()
         : cde.preferredName() != null ? cde.preferredName() : "caDSR CDE";
@@ -371,8 +379,9 @@ public final class Planner {
     FieldRecord origin = null;
     String fieldVersion = Versions.cdeFieldVersion(cde.version());
     Optional<Ledger.FieldEntry> recorded = ledger.field(cde.publicId(), cde.version());
-    if (recorded.isPresent() && inventory.field(recorded.get().fieldId()) != null) {
-      head = inventory.head(inventory.field(recorded.get().fieldId()));
+    FieldRecord previous = recorded.isPresent() ? inventory.field(recorded.get().fieldId()) : null;
+    if (recorded.isPresent() && previous != null) {
+      head = inventory.head(previous);
       origin = inventory.field(recorded.get().predecessorId());
     } else {
       if (recorded.isPresent() && inventory.live()) {
@@ -414,7 +423,7 @@ public final class Planner {
           + " is not published: " + (domain == null ? "no record" : domain.reasonDetail), findings);
     }
     DomainMapping mapping = domain.mapping;
-    plan.fieldType = mapping.kind().fieldType();
+    plan.fieldType = mapping.mappedKind().fieldType();
     if (mapping.fieldUi() != null) {
       plan.fieldUi = mapping.fieldUi().deepCopy();
     }
@@ -443,10 +452,10 @@ public final class Planner {
     }
 
     JsonNode properties = head.body().get("properties");
-    if (properties != null && properties.isObject() && !properties.has(mapping.kind().instanceKey())) {
+    if (properties != null && properties.isObject() && !properties.has(mapping.mappedKind().instanceKey())) {
       return refuse(plan, head, "existing-field-shape-incompatible", "Field " + head.id()
-          + " stores answers without " + mapping.kind().instanceKey() + ". Rebinding it as a "
-          + mapping.kind().fieldType() + " would change the shape of recorded answers.", findings);
+          + " stores answers without " + mapping.mappedKind().instanceKey() + ". Rebinding it as a "
+          + mapping.mappedKind().fieldType() + " would change the shape of recorded answers.", findings);
     }
     String familyProblem = familyProblem(head, mapping);
     if (familyProblem != null) {
@@ -458,7 +467,7 @@ public final class Planner {
         return refuse(plan, head, "existing-field-presentation-incompatible", presentationProblem, findings);
       }
       String granularity = head.body().path(TemporalFields.UI).path(TemporalFields.UI_GRANULARITY).asText(null);
-      String planned = mapping.fieldUi().path(TemporalFields.UI_GRANULARITY).asText(null);
+      String planned = Objects.requireNonNull(mapping.fieldUi()).path(TemporalFields.UI_GRANULARITY).asText(null);
       if (granularity != null && !granularity.equals(planned)) {
         findings.add(Finding.info("temporal-presentation-kept", subject, "Field " + head.id() + " shows granularity "
             + granularity + ". The source display format suggests " + planned + ". Presentation is local to the "
@@ -467,6 +476,21 @@ public final class Planner {
     }
     boolean exactBinding = domain.action == DomainAction.REUSE
         && Objects.equals(head.boundId(), domain.targetId) && Objects.equals(head.boundVersion(), domain.targetVersion);
+    if (mapping.hasCodeCollisions() || ledger.hasCodeHistory(head.boundId())) {
+      // A match on the submitted code cannot tell us which meaning a past response had.
+      List<String> drift = exactBinding ? RuleComparator.verifyProjection(head.effectiveRules(), mapping) : List.of();
+      if (!drift.isEmpty()) {
+        findings.add(Finding.error("bound-rules-differ", subject, "Field " + head.id()
+            + " is bound to the target revision but stores different effective rules: " + drift));
+      }
+      if (!exactBinding || !drift.isEmpty() || !(head.published() || createdBound(head, recorded.orElse(null), domain))) {
+        String why = !exactBinding ? "the field is not bound to this revision"
+            : !drift.isEmpty() ? "its effective rules differ" : "the origin of the draft binding is unconfirmed";
+        return refuse(plan, head, "code-meaning-review-required", "For field " + head.id()
+            + " and domain " + domain.key + ", a submitted code has multiple meanings and "
+            + why + ". Review the recorded answers before binding this field.", findings);
+      }
+    }
     if (exactBinding) {
       if (head.published()) {
         plan.action = FieldAction.ALREADY_BOUND;
@@ -499,6 +523,10 @@ public final class Planner {
       }
     }
     if (head.published()) {
+      if (head.version() == null) {
+        return refuse(plan, head, "existing-field-version-missing",
+            "Cannot derive a successor version for published field " + head.id() + ".", findings);
+      }
       plan.action = FieldAction.SUCCESSOR_AND_BIND;
       plan.publishVersion = Versions.nextPatch(head.version());
       if (origin != null && Objects.equals(origin.id(), head.id())) {
@@ -512,17 +540,25 @@ public final class Planner {
     return plan;
   }
 
+  /** Only retry an interrupted publication of a new field this importer created with the exact binding. */
+  private static boolean createdBound(FieldRecord head, Ledger.@Nullable FieldEntry recorded, DomainPlan domain) {
+    return recorded != null && Objects.equals(recorded.fieldId(), head.id())
+        && recorded.predecessorId() == null && head.previousVersion() == null && "created".equals(recorded.stage())
+        && Objects.equals(recorded.constraintId(), domain.targetId)
+        && Objects.equals(recorded.constraintVersion(), domain.targetVersion);
+  }
+
   /**
    * Why an existing field belongs to a different field family than the definition, or null. Temporal and literal
    * fields both store {@code @value}, so the input type and temporal type decide. A field without temporal traits is
    * never rebound as a temporal field, and a temporal field is never rebound to another family or to another
    * temporal type, because its recorded answers carry that type.
    */
-  static String familyProblem(FieldRecord head, DomainMapping mapping) {
+  static @Nullable String familyProblem(FieldRecord head, DomainMapping mapping) {
     JsonNode body = head.body();
     if (mapping.kind() != ConstraintKind.TEMPORAL) {
       if (TemporalFields.hasTemporalTrait(body)) {
-        return "Field " + head.id() + " stores temporal answers. Rebinding it as a " + mapping.kind().fieldType()
+        return "Field " + head.id() + " stores temporal answers. Rebinding it as a " + mapping.mappedKind().fieldType()
             + " would change the shape of recorded answers.";
       }
       return null;
@@ -532,7 +568,7 @@ public final class Planner {
           + "shape of recorded answers.";
     }
     String current = body.path("_valueConstraints").path(TemporalFields.TEMPORAL_TYPE).asText(null);
-    String planned = mapping.rules().path("datatype").asText();
+    String planned = mapping.mappedRules().path("datatype").asText();
     if (current != null && !current.equals(planned)) {
       return "Field " + head.id() + " stores " + current + " answers. Rebinding it to " + planned
           + " would change the type of recorded answers.";
@@ -541,8 +577,8 @@ public final class Planner {
   }
 
   /** Why the existing presentation of a temporal field cannot show the planned temporal type, or null. */
-  private static String temporalPresentationProblem(FieldRecord head, DomainMapping mapping) {
-    String planned = mapping.rules().path("datatype").asText();
+  private static @Nullable String temporalPresentationProblem(FieldRecord head, DomainMapping mapping) {
+    String planned = mapping.mappedRules().path("datatype").asText();
     String granularity = head.body().path(TemporalFields.UI).path(TemporalFields.UI_GRANULARITY).asText(null);
     if (granularity != null && !TemporalFields.allowsGranularity(planned, granularity)) {
       return "Field " + head.id() + " shows granularity " + granularity + ", which a " + planned
@@ -555,7 +591,7 @@ public final class Planner {
     return head.previousVersion() != null && head.version() != null ? head.version() : fieldVersion;
   }
 
-  private static FieldPlan refuse(FieldPlan plan, FieldRecord head, String code, String detail,
+  private static FieldPlan refuse(FieldPlan plan, @Nullable FieldRecord head, String code, String detail,
                                   Set<Finding> findings) {
     plan.action = head == null ? FieldAction.UNCONVERTED : FieldAction.RETAIN;
     plan.reasonCode = code;
@@ -613,7 +649,7 @@ public final class Planner {
       increment(states, d.state.name());
       increment(actions, d.action.name());
       if (d.mapping != null && d.mapping.kind() != null) {
-        increment(kinds, d.mapping.kind().name());
+        increment(kinds, d.mapping.mappedKind().name());
       }
       if (d.mapping != null && !d.mapping.entries().isEmpty()) {
         long members = d.mapping.entries().stream().filter(CodedEntry::member).count();
@@ -653,7 +689,7 @@ public final class Planner {
   // ---------------------------------------------------------------------------------------------------------------
   // Fingerprints
 
-  private static DomainKey domainKey(SourceCde cde) {
+  private static @Nullable DomainKey domainKey(SourceCde cde) {
     SourceValueDomain domain = cde.valueDomain();
     if (domain == null || domain.publicId() == null || domain.version() == null) {
       return null;
@@ -703,6 +739,7 @@ public final class Planner {
       value.put("meaningDescription", v.meaningDescription());
       value.put("concepts", v.concepts());
       value.put("conceptOrigin", v.conceptOrigin());
+      value.put("conceptDisplayOrder", v.conceptDisplayOrder());
       value.put("beginDate", v.beginDate());
       value.put("endDate", v.endDate());
       value.put("valueMeaningId", v.valueMeaningId());

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -39,7 +40,7 @@ public final class Canonical {
   }
 
   /** A copy with object keys sorted at every level and numbers normalized to their shortest plain value. */
-  public static JsonNode sorted(JsonNode node) {
+  public static JsonNode sorted(@Nullable JsonNode node) {
     if (node == null || node.isNull() || node.isMissingNode()) {
       return F.nullNode();
     }
@@ -67,7 +68,7 @@ public final class Canonical {
     return node.deepCopy();
   }
 
-  public static String text(JsonNode node) {
+  public static String text(@Nullable JsonNode node) {
     try {
       return MAPPER.writeValueAsString(sorted(node));
     } catch (JsonProcessingException e) {
@@ -80,12 +81,12 @@ public final class Canonical {
    * Only the rule keys and the coded-entry keys participate, so metadata and keys a server adds do not change it.
    * Coded entries are compared as a set: their order is presentation, not membership.
    */
-  public static String ruleDigest(JsonNode rules) {
+  public static String ruleDigest(@Nullable JsonNode rules) {
     return "sha256:" + sha256(text(ruleProjection(rules)));
   }
 
   /** The projection of a rule body onto the keys {@link #ruleDigest} covers. */
-  public static ObjectNode ruleProjection(JsonNode rules) {
+  public static ObjectNode ruleProjection(@Nullable JsonNode rules) {
     ObjectNode out = F.objectNode();
     if (rules == null || !rules.isObject()) {
       return out;

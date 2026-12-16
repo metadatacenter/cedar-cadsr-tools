@@ -1,5 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct.source;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.List;
 
 /**
@@ -22,15 +24,15 @@ import java.util.List;
 public record SourceCde(
     String publicId,
     String version,
-    String longName,
-    String preferredName,
-    String preferredDefinition,
-    String workflowStatus,
-    String contextName,
-    String preferredQuestion,
+    @Nullable String longName,
+    @Nullable String preferredName,
+    @Nullable String preferredDefinition,
+    @Nullable String workflowStatus,
+    @Nullable String contextName,
+    @Nullable String preferredQuestion,
     List<String> alternateQuestions,
     List<String> categoryIds,
-    SourceValueDomain valueDomain,
+    @Nullable SourceValueDomain valueDomain,
     String sourceRef) {
 
   public SourceCde {

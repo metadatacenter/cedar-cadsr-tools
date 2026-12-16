@@ -3,9 +3,11 @@ package org.metadatacenter.cadsr.ingestor.direct.plan;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.Canonical;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.ImportOptions;
 import org.metadatacenter.cadsr.ingestor.direct.model.CodedEntry;
+import org.metadatacenter.cadsr.ingestor.direct.model.ConstraintKind;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainKey;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
 import org.metadatacenter.cadsr.ingestor.direct.model.Finding;
@@ -15,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Every action an import would take, derived only from the sources, the options, the ledger and the inventory. The
@@ -67,18 +70,24 @@ public final class ImportPlan {
     public DomainState state;
     public DomainAction action = DomainAction.NONE;
     public DomainMapping mapping;
-    public String targetId;
-    public String targetVersion;
-    public String draftId;
-    public String predecessorId;
-    public String predecessorVersion;
-    public DomainKey predecessorKey;
-    public String newVersion;
+    public @Nullable String targetId;
+    public @Nullable String targetVersion;
+    public @Nullable String draftId;
+    public @Nullable String predecessorId;
+    public @Nullable String predecessorVersion;
+    public @Nullable DomainKey predecessorKey;
+    public @Nullable String newVersion;
     public boolean recovered;
-    public String reasonCode;
-    public String reasonDetail;
+    public @Nullable String reasonCode;
+    public @Nullable String reasonDetail;
     public final List<String> usedBy = new ArrayList<>();
     public final List<String> sourceRefs = new ArrayList<>();
+
+    public DomainPlan(DomainKey key, DomainMapping mapping) {
+      this.key = Objects.requireNonNull(key, "key");
+      this.mapping = Objects.requireNonNull(mapping, "mapping");
+      this.state = mapping.isMapped() ? DomainState.MAPPED : DomainState.UNSUPPORTED;
+    }
 
     public boolean usable() {
       return state == DomainState.MAPPED && action != DomainAction.NONE;
@@ -86,25 +95,29 @@ public final class ImportPlan {
 
     ObjectNode toJson() {
       ObjectNode n = JsonNodeFactory.instance.objectNode();
+      ConstraintKind kind = mapping.kind();
+      DomainKey predKey = predecessorKey;
+      ObjectNode rules = mapping.rules();
+      ObjectNode source = mapping.source();
       n.put("action", action.name());
-      n.put("description", mapping == null ? null : mapping.description());
+      n.put("description", mapping.description());
       n.put("draftId", draftId);
       n.put("key", key.asString());
-      n.put("kind", mapping == null || mapping.kind() == null ? null : mapping.kind().name());
-      n.put("name", mapping == null ? null : mapping.name());
+      n.put("kind", kind == null ? null : kind.name());
+      n.put("name", mapping.name());
       n.put("newVersion", newVersion);
       n.put("predecessorId", predecessorId);
-      n.put("predecessorKey", predecessorKey == null ? null : predecessorKey.asString());
+      n.put("predecessorKey", predKey == null ? null : predKey.asString());
       n.put("predecessorVersion", predecessorVersion);
       n.put("publicId", key.publicId());
       n.put("reasonCode", reasonCode);
       n.put("reasonDetail", reasonDetail);
       n.put("recovered", recovered);
-      n.put("ruleDigest", mapping == null ? null : mapping.ruleDigest());
-      n.set("rules", mapping == null || mapping.rules() == null ? null : mapping.rules().deepCopy());
-      if (mapping != null && mapping.source() != null) {
-        // Only temporal definitions report source details here; other kinds keep their earlier plan shape.
-        n.set("source", mapping.source().deepCopy());
+      n.put("ruleDigest", mapping.ruleDigest());
+      n.set("rules", rules == null ? null : rules.deepCopy());
+      if (source != null) {
+        // Keep the source evidence in the plan digest, outside the published rule body.
+        n.set("source", source.deepCopy());
       }
       n.put("state", state.name());
       n.put("targetId", targetId);
@@ -120,27 +133,33 @@ public final class ImportPlan {
   public static final class FieldPlan {
     public String cdePublicId;
     public String cdeVersion;
-    public DomainKey domainKey;
+    public @Nullable DomainKey domainKey;
     public FieldAction action;
-    public String fieldType;
+    public @Nullable String fieldType;
     /**
      * The field-local {@code _ui} keys a temporal field receives when the importer creates it, or null. An existing
      * field keeps its own presentation.
      */
-    public ObjectNode fieldUi;
-    public String name;
-    public String description;
-    public String preferredQuestion;
+    public @Nullable ObjectNode fieldUi;
+    public @Nullable String name;
+    public @Nullable String description;
+    public @Nullable String preferredQuestion;
     public List<String> alternateQuestions = List.of();
     public List<String> cadsrCategoryIds = List.of();
     public List<String> cedarCategoryIds = List.of();
-    public String publishVersion;
-    public String existingId;
-    public String existingVersion;
-    public String existingStatus;
-    public String comparison;
-    public String reasonCode;
-    public String reasonDetail;
+    public @Nullable String publishVersion;
+    public @Nullable String existingId;
+    public @Nullable String existingVersion;
+    public @Nullable String existingStatus;
+    public @Nullable String comparison;
+    public @Nullable String reasonCode;
+    public @Nullable String reasonDetail;
+
+    public FieldPlan(String cdePublicId, String cdeVersion, FieldAction action) {
+      this.cdePublicId = Objects.requireNonNull(cdePublicId, "cdePublicId");
+      this.cdeVersion = Objects.requireNonNull(cdeVersion, "cdeVersion");
+      this.action = Objects.requireNonNull(action, "action");
+    }
 
     public String cdeKey() {
       return cdePublicId + "v" + cdeVersion;
@@ -153,6 +172,8 @@ public final class ImportPlan {
 
     ObjectNode toJson() {
       ObjectNode n = JsonNodeFactory.instance.objectNode();
+      DomainKey dk = domainKey;
+      ObjectNode ui = fieldUi;
       n.put("action", action.name());
       ArrayNode alternates = n.putArray("alternateQuestions");
       alternateQuestions.forEach(alternates::add);
@@ -164,13 +185,13 @@ public final class ImportPlan {
       n.put("cdeVersion", cdeVersion);
       n.put("comparison", comparison);
       n.put("description", description);
-      n.put("domainKey", domainKey == null ? null : domainKey.asString());
+      n.put("domainKey", dk == null ? null : dk.asString());
       n.put("existingId", existingId);
       n.put("existingStatus", existingStatus);
       n.put("existingVersion", existingVersion);
       n.put("fieldType", fieldType);
-      if (fieldUi != null) {
-        n.set("fieldUi", fieldUi.deepCopy());
+      if (ui != null) {
+        n.set("fieldUi", ui.deepCopy());
       }
       n.put("name", name);
       n.put("preferredQuestion", preferredQuestion);
@@ -184,7 +205,7 @@ public final class ImportPlan {
   public final ImportOptions options;
   public final List<CadsrXmlReader.SourceFile> files;
   public final boolean liveInventory;
-  public final Inventory.Destination destination;
+  public final Inventory.@Nullable Destination destination;
   public final String inventoryDigest;
   public final String ledgerDigest;
   private record CdeKey(String publicId, String version) {}
@@ -197,7 +218,7 @@ public final class ImportPlan {
   public final ObjectNode statistics;
 
   ImportPlan(ImportOptions options, List<CadsrXmlReader.SourceFile> files, boolean liveInventory,
-             Inventory.Destination destination, String inventoryDigest, String ledgerDigest, List<DomainPlan> domains, List<FieldPlan> fields,
+             Inventory.@Nullable Destination destination, String inventoryDigest, String ledgerDigest, List<DomainPlan> domains, List<FieldPlan> fields,
              List<ObjectNode> retirementCandidates, List<Finding> findings, ObjectNode statistics) {
     this.options = options;
     this.files = List.copyOf(files);
@@ -214,11 +235,11 @@ public final class ImportPlan {
     this.statistics = statistics;
   }
 
-  public DomainPlan domain(DomainKey key) {
-    return byDomain.get(key);
+  public @Nullable DomainPlan domain(@Nullable DomainKey key) {
+    return key == null ? null : byDomain.get(key);
   }
 
-  public FieldPlan field(String publicId, String version) {
+  public @Nullable FieldPlan field(String publicId, String version) {
     return byCde.get(new CdeKey(publicId, version));
   }
 
@@ -287,14 +308,19 @@ public final class ImportPlan {
     root.put("planDigest", digest());
     ObjectNode byDomain = root.putObject("domains");
     for (DomainPlan plan : domains) {
-      if (plan.mapping == null || plan.mapping.entries().isEmpty()) {
+      DomainMapping mapping = plan.mapping;
+      if (!plan.usable() || mapping.entries().isEmpty()) {
         continue;
       }
       ObjectNode domain = byDomain.putObject(plan.key.asString());
       domain.put("targetId", plan.targetId);
       domain.put("targetVersion", plan.targetVersion);
+      ObjectNode source = mapping.source();
+      if (mapping.hasCodeCollisions() && source != null) {
+        domain.set("codeCollisions", source.required("codeCollisions").deepCopy());
+      }
       ArrayNode entries = domain.putArray("entries");
-      for (CodedEntry entry : plan.mapping.entries()) {
+      for (CodedEntry entry : mapping.entries()) {
         entries.add(entry.toCrosswalkJson());
       }
     }

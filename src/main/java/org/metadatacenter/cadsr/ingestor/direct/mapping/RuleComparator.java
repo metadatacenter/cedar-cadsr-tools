@@ -1,6 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct.mapping;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cadsr.ingestor.direct.model.CodedEntry;
 import org.metadatacenter.cadsr.ingestor.direct.model.ConstraintKind;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
@@ -49,13 +50,13 @@ public final class RuleComparator {
   private RuleComparator() {
   }
 
-  public static Comparison compare(JsonNode current, DomainMapping mapping) {
+  public static Comparison compare(@Nullable JsonNode current, DomainMapping mapping) {
     List<String> details = new ArrayList<>();
     if (current == null || !current.isObject()) {
       details.add("The field has no value constraints today.");
       return new Comparison(Verdict.NARROWED, details);
     }
-    return switch (mapping.kind()) {
+    return switch (mapping.mappedKind()) {
       case CODED -> compareCoded(current, mapping, details);
       case STRING -> compareString(current, mapping, details);
       case NUMERIC -> compareNumeric(current, mapping, details);
@@ -205,15 +206,15 @@ public final class RuleComparator {
       this.details = details;
     }
 
-    void lowerBound(String name, BigDecimal current, BigDecimal proposed) {
+    void lowerBound(String name, @Nullable BigDecimal current, @Nullable BigDecimal proposed) {
       compare(name, current, proposed, true);
     }
 
-    void upperBound(String name, BigDecimal current, BigDecimal proposed) {
+    void upperBound(String name, @Nullable BigDecimal current, @Nullable BigDecimal proposed) {
       compare(name, current, proposed, false);
     }
 
-    private void compare(String name, BigDecimal current, BigDecimal proposed, boolean lower) {
+    private void compare(String name, @Nullable BigDecimal current, @Nullable BigDecimal proposed, boolean lower) {
       if (Objects.equals(current == null ? null : current.stripTrailingZeros(),
           proposed == null ? null : proposed.stripTrailingZeros())) {
         return;
@@ -245,13 +246,14 @@ public final class RuleComparator {
    * The differences between the effective rules stored on a bound field and the rules of the definition it binds.
    * An empty list means the stored projection matches.
    */
-  public static List<String> verifyProjection(JsonNode stored, DomainMapping mapping) {
+  public static List<String> verifyProjection(@Nullable JsonNode stored, DomainMapping mapping) {
     List<String> problems = new ArrayList<>();
     if (stored == null || !stored.isObject()) {
       problems.add("The field stores no effective rules.");
       return problems;
     }
-    switch (mapping.kind()) {
+    ConstraintKind kind = mapping.mappedKind();
+    switch (kind) {
       case CODED -> {
         Map<String, String> expected = new LinkedHashMap<>();
         for (CodedEntry entry : mapping.entries()) {
@@ -261,7 +263,11 @@ public final class RuleComparator {
         }
         Map<String, String> actual = new LinkedHashMap<>();
         for (JsonNode cls : stored.path("classes")) {
-          actual.put(cls.path("uri").asText(""), cls.path("label").asText(null));
+          String uri = cls.path("uri").asText("");
+          if (mapping.hasCodeCollisions() && actual.containsKey(uri)) {
+            problems.add("More than one stored label row for code " + uri + ".");
+          }
+          actual.put(uri, cls.path("label").asText(null));
         }
         if (!expected.keySet().equals(actual.keySet())) {
           Set<String> missing = new LinkedHashSet<>(expected.keySet());
@@ -316,14 +322,15 @@ public final class RuleComparator {
       }
       default -> problems.add("Unknown definition kind.");
     }
-    if (mapping.kind() != ConstraintKind.TEMPORAL && stored.hasNonNull("temporalType")) {
+    if (kind != ConstraintKind.TEMPORAL && stored.hasNonNull("temporalType")) {
       problems.add("The field stores temporalType " + text(stored, "temporalType") + ", which a "
-          + mapping.kind().name().toLowerCase(Locale.ROOT) + " definition does not project.");
+          + kind.name().toLowerCase(Locale.ROOT) + " definition does not project.");
     }
     return problems;
   }
 
-  private static void equalNumber(List<String> problems, String name, BigDecimal stored, BigDecimal expected) {
+  private static void equalNumber(List<String> problems, String name, @Nullable BigDecimal stored,
+                                  @Nullable BigDecimal expected) {
     if (stored == null && expected == null) {
       return;
     }
@@ -347,7 +354,7 @@ public final class RuleComparator {
     return value != null && value.isArray() && !value.isEmpty();
   }
 
-  private static BigDecimal number(JsonNode node, String name) {
+  private static @Nullable BigDecimal number(@Nullable JsonNode node, String name) {
     JsonNode value = node == null ? null : node.get(name);
     if (value == null || value.isNull()) {
       return null;
@@ -362,7 +369,7 @@ public final class RuleComparator {
     }
   }
 
-  private static String text(JsonNode node, String name) {
+  private static @Nullable String text(@Nullable JsonNode node, String name) {
     JsonNode value = node == null ? null : node.get(name);
     return value == null || value.isNull() ? null : value.asText();
   }

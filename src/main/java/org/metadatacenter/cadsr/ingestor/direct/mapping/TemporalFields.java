@@ -1,6 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct.mapping;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
@@ -54,7 +55,7 @@ public final class TemporalFields {
    * What a recognized display format states: the temporal type its components belong to, the finest component it
    * shows and, when it names one, the clock.
    */
-  public record Format(String temporalType, String granularity, String clock) {
+  public record Format(String temporalType, String granularity, @Nullable String clock) {
   }
 
   private static final Map<String, Format> FORMATS = Map.ofEntries(
@@ -85,12 +86,12 @@ public final class TemporalFields {
   }
 
   /** The recognized display format with this exact spelling, or null. */
-  public static Format format(String displayFormat) {
+  public static @Nullable Format format(@Nullable String displayFormat) {
     return displayFormat == null ? null : FORMATS.get(displayFormat);
   }
 
-  /** The granularity at which a value of this temporal type is complete. */
-  public static String fullPrecision(String temporalType) {
+  /** The granularity at which a value of this temporal type is complete, or null for an unknown temporal type. */
+  public static @Nullable String fullPrecision(String temporalType) {
     return FULL_PRECISION.get(temporalType);
   }
 

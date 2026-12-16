@@ -1,5 +1,6 @@
 package org.metadatacenter.cadsr.ingestor.direct.source;
 
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cadsr.ingestor.direct.model.Finding;
 
 import javax.xml.XMLConstants;
@@ -249,6 +250,7 @@ public final class CadsrXmlReader {
             item.text("MEANINGDESCRIPTION"),
             item.text("MEANINGCONCEPTS"),
             item.text("MEANINGCONCEPTORIGIN"),
+            item.text("MEANINGCONCEPTDISPLAYORDER"),
             item.text("PVBEGINDATE"),
             item.text("PVENDDATE"),
             item.text("VMPUBLICID"),
@@ -288,7 +290,7 @@ public final class CadsrXmlReader {
     return new ArrayList<>(ids);
   }
 
-  private static String localId(String name, String publicId, String version) {
+  private static String localId(@Nullable String name, @Nullable String publicId, @Nullable String version) {
     String id = (publicId != null ? publicId : String.valueOf(name)) + "_V" + version;
     return id.replaceAll("\\s", "").replace("/", "");
   }

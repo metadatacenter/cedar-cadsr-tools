@@ -3,6 +3,7 @@ package org.metadatacenter.cadsr.ingestor.direct.mapping;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cadsr.ingestor.cde.CadsrConstants;
 import org.metadatacenter.cadsr.ingestor.direct.model.CodedEntry;
 import org.metadatacenter.cadsr.ingestor.direct.model.ConstraintKind;
@@ -86,6 +87,9 @@ public final class DomainMapper {
   }
 
   public DomainMapping map(SourceValueDomain domain) {
+    if (domain.publicId() == null || domain.version() == null) {
+      throw new IllegalArgumentException("A value domain key needs a public ID and a version");
+    }
     DomainKey key = new DomainKey(domain.publicId(), domain.version());
     String name = definitionName(domain, key);
     String description = domain.preferredDefinition() != null ? domain.preferredDefinition()
@@ -182,6 +186,36 @@ public final class DomainMapper {
       byCode.computeIfAbsent(code, c -> new ArrayList<>()).add(value);
     }
 
+    // Inspect every collision before projecting any member. A blocked code withholds the entire domain.
+    Map<String, CodeCollision> collisions = new LinkedHashMap<>();
+    byCode.forEach((code, rows) -> {
+      CodeCollision result = CodeCollision.inspect(rows);
+      if (result != null) collisions.put(code, result);
+    });
+    ObjectNode source = null;
+    if (!collisions.isEmpty()) {
+      source = F.objectNode();
+      ArrayNode evidence = source.putArray("codeCollisions");
+      int blocked = 0;
+      for (Map.Entry<String, CodeCollision> item : collisions.entrySet()) {
+        CodeCollision collision = item.getValue();
+        evidence.add(collision.evidence(domain));
+        if (collision.blocked()) {
+          blocked++;
+        } else {
+          findings.add(Finding.warning("code-" + collision.decision(), subject,
+              "Code " + quote(item.getKey()) + " has multiple source meanings. Its current display is "
+                  + quote(collision.label()) + ". Review past responses separately."));
+        }
+      }
+      if (blocked > 0) {
+        String detail = blocked + " of " + collisions.size() + " repeated codes have no safe current display. "
+            + "See source.codeCollisions for all candidates. No part of the domain is converted.";
+        return new DomainMapping(key, DomainMapping.Status.UNSUPPORTED, null, name, null, null, null,
+            List.of(), "ambiguous-code", detail, findings, null, source);
+      }
+    }
+
     List<CodedEntry> entries = new ArrayList<>();
     Map<String, List<String>> codesByLabel = new LinkedHashMap<>();
     Map<String, List<String>> codesByMeaning = new LinkedHashMap<>();
@@ -190,20 +224,22 @@ public final class DomainMapper {
     for (Map.Entry<String, List<SourcePermissibleValue>> group : byCode.entrySet()) {
       String code = group.getKey();
       List<SourcePermissibleValue> rows = group.getValue();
-      SourcePermissibleValue first = rows.get(0);
-      Set<String> meanings = new LinkedHashSet<>();
-      for (SourcePermissibleValue row : rows) {
-        meanings.add(meaningIdentity(row));
-      }
-      if (meanings.size() > 1) {
-        return DomainMapping.unsupported(key, name, "ambiguous-code",
-            "Code " + quote(code) + " has " + meanings.size() + " different value meanings " + meanings
-                + ". One code cannot carry two meanings, so the domain is not converted.", findings);
-      }
       if (!code.equals(code.strip())) {
         findings.add(Finding.warning("code-has-surrounding-whitespace", subject,
             "Code " + quote(code) + " has leading or trailing whitespace. It is preserved exactly."));
       }
+      CodeCollision collision = collisions.get(code);
+      if (collision != null) {
+        CodedEntry answer = collision.entry(CodeIris.iri(options.codeNamespace(), key.publicId(), code));
+        entries.add(answer);
+        codesByLabel.computeIfAbsent(answer.label(), l -> new ArrayList<>()).add(code);
+        if (answer.valueMeaningId() != null) {
+          codesByMeaning.computeIfAbsent(answer.valueMeaningId() + "v" + answer.valueMeaningVersion(),
+              m -> new ArrayList<>()).add(code);
+        }
+        continue;
+      }
+      SourcePermissibleValue first = rows.get(0);
       Set<String> alternates = new LinkedHashSet<>();
       Set<String> legacyIds = new LinkedHashSet<>();
       boolean detailsDiffer = false;
@@ -296,17 +332,10 @@ public final class DomainMapper {
       value.put("termLabel", entry.label());
     }
     return new DomainMapping(key, DomainMapping.Status.MAPPED, ConstraintKind.CODED, name, description, rules,
-        Canonical.ruleDigest(rules), entries, null, null, findings);
+        Canonical.ruleDigest(rules), entries, null, null, findings, null, source);
   }
 
-  private static String meaningIdentity(SourcePermissibleValue row) {
-    if (row.valueMeaningId() != null) {
-      return "VM" + row.valueMeaningId() + "v" + row.valueMeaningVersion();
-    }
-    return "meaning " + quote(String.valueOf(row.meaning()));
-  }
-
-  static List<String> splitConcepts(String raw) {
+  static List<String> splitConcepts(@Nullable String raw) {
     List<String> concepts = new ArrayList<>();
     if (raw == null) {
       return concepts;
@@ -332,7 +361,7 @@ public final class DomainMapper {
       minLength = nonNegativeInteger(domain.minimumLength());
       maxLength = nonNegativeInteger(domain.maximumLength());
     } catch (IllegalArgumentException e) {
-      return DomainMapping.unsupported(key, name, "invalid-length", e.getMessage(), findings);
+      return DomainMapping.unsupported(key, name, "invalid-length", reason(e), findings);
     }
     if (CadsrConstants.STRING_MAX_LENGTH_1_LIST.contains(domain.datatype())) {
       if (maxLength != null && maxLength != 1) {
@@ -406,7 +435,7 @@ public final class DomainMapper {
       minValue = bound(min, numberType, "minimum");
       maxValue = bound(max, numberType, "maximum");
     } catch (IllegalArgumentException e) {
-      return DomainMapping.unsupported(key, name, "invalid-bound", e.getMessage(), findings);
+      return DomainMapping.unsupported(key, name, "invalid-bound", reason(e), findings);
     }
     if (minValue != null && maxValue != null && minValue.compareTo(maxValue) > 0) {
       return DomainMapping.unsupported(key, name, "inconsistent-range",
@@ -416,7 +445,7 @@ public final class DomainMapper {
     try {
       decimalPlaces = nonNegativeInteger(domain.decimalPlace());
     } catch (IllegalArgumentException e) {
-      return DomainMapping.unsupported(key, name, "invalid-precision", e.getMessage(), findings);
+      return DomainMapping.unsupported(key, name, "invalid-precision", reason(e), findings);
     }
     if (decimalPlaces != null && INTEGER_TYPES.contains(numberType)) {
       if (decimalPlaces > 0) {
@@ -529,7 +558,7 @@ public final class DomainMapper {
   }
 
   /** The legacy importer's number type for a caDSR numeric datatype, or null. */
-  static String numberType(String datatype) {
+  static @Nullable String numberType(@Nullable String datatype) {
     if (CadsrConstants.NUMERIC_ANY_LIST.contains(datatype)) {
       return XSD_DECIMAL;
     }
@@ -556,7 +585,7 @@ public final class DomainMapper {
     return null;
   }
 
-  private static BigDecimal bound(String text, String numberType, String which) {
+  private static @Nullable BigDecimal bound(@Nullable String text, String numberType, String which) {
     if (text == null) {
       return null;
     }
@@ -600,7 +629,7 @@ public final class DomainMapper {
     return value;
   }
 
-  private static Integer nonNegativeInteger(String text) {
+  private static @Nullable Integer nonNegativeInteger(@Nullable String text) {
     if (text == null) {
       return null;
     }
@@ -615,7 +644,12 @@ public final class DomainMapper {
     }
   }
 
-  private static String quote(String text) {
+  /** The message of a rule rejected by {@link #bound} or {@link #nonNegativeInteger}, which always set one. */
+  private static String reason(IllegalArgumentException e) {
+    return Objects.requireNonNull(e.getMessage());
+  }
+
+  private static String quote(@Nullable String text) {
     return "'" + text + "'";
   }
 }

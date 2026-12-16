@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarCallException;
 import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarClient;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.Canonical;
@@ -32,29 +33,29 @@ public final class Inventory {
   public static final String DRAFT = "bibo:draft";
 
   /** A value constraint revision as CEDAR stores it. */
-  public record ConstraintRecord(String id, String name, String version, String status, String previousVersion,
-                                 String ruleDigest, JsonNode body) {
+  public record ConstraintRecord(String id, @Nullable String name, @Nullable String version, @Nullable String status,
+                                 @Nullable String previousVersion, String ruleDigest, JsonNode body) {
     public boolean published() {
       return PUBLISHED.equals(status);
     }
   }
 
   /** A field revision as CEDAR stores it. */
-  public record FieldRecord(String id, String identifier, String version, String status, String previousVersion,
-                            JsonNode body) {
+  public record FieldRecord(String id, @Nullable String identifier, @Nullable String version, @Nullable String status,
+                            @Nullable String previousVersion, JsonNode body) {
     public boolean published() {
       return PUBLISHED.equals(status);
     }
 
-    public String boundId() {
+    public @Nullable String boundId() {
       return body.path("_valueConstraintRef").path("id").asText(null);
     }
 
-    public String boundVersion() {
+    public @Nullable String boundVersion() {
       return body.path("_valueConstraintRef").path("version").asText(null);
     }
 
-    public JsonNode effectiveRules() {
+    public @Nullable JsonNode effectiveRules() {
       return body.get("_valueConstraints");
     }
   }
@@ -62,7 +63,7 @@ public final class Inventory {
   private final boolean live;
   private final Map<String, ConstraintRecord> constraints = new TreeMap<>();
   private final Map<String, FieldRecord> fields = new TreeMap<>();
-  private record FieldKey(String identifier, String version) {}
+  private record FieldKey(@Nullable String identifier, @Nullable String version) {}
   private final Map<FieldKey, List<FieldRecord>> byCde = new HashMap<>();
   private final Map<String, List<ConstraintRecord>> byDomain = new HashMap<>();
   private final Map<String, List<FieldRecord>> successors = new HashMap<>();
@@ -76,9 +77,9 @@ public final class Inventory {
     }
   }
 
-  private Destination destination;
+  private @Nullable Destination destination;
 
-  Destination destination() {
+  @Nullable Destination destination() {
     return destination;
   }
 
@@ -108,8 +109,9 @@ public final class Inventory {
     var constraintListing = new LinkedHashSet<>(client.listFolder(constraintFolderId, "value-constraint"));
     Set<String> constraintIds = new LinkedHashSet<>(constraintListing);
     ledger.domains().forEach(d -> {
-      if (d.constraintId() != null) {
-        constraintIds.add(d.constraintId());
+      String constraintId = d.constraintId();
+      if (constraintId != null) {
+        constraintIds.add(constraintId);
       }
     });
     for (String id : constraintIds) {
@@ -130,11 +132,13 @@ public final class Inventory {
     var fieldListing = new LinkedHashSet<>(client.listFolder(fieldFolderId, "field"));
     Set<String> fieldIds = new LinkedHashSet<>(fieldListing);
     ledger.fields().forEach(f -> {
-      if (f.fieldId() != null) {
-        fieldIds.add(f.fieldId());
+      String fieldId = f.fieldId();
+      if (fieldId != null) {
+        fieldIds.add(fieldId);
       }
-      if (f.predecessorId() != null) {
-        fieldIds.add(f.predecessorId());
+      String predecessorId = f.predecessorId();
+      if (predecessorId != null) {
+        fieldIds.add(predecessorId);
       }
     });
     for (String id : fieldIds) {
@@ -170,7 +174,7 @@ public final class Inventory {
     }
     constraints.put(id, new ConstraintRecord(id, body.path("schema:name").asText(null),
         body.path("pav:version").asText(null), body.path("bibo:status").asText(null),
-        text(body, "pav:previousVersion"), Canonical.ruleDigest(body.get("_valueConstraints")), body));
+        text(body, "pav:previousVersion"), Canonical.ruleDigest(body.path("_valueConstraints")), body));
   }
 
   void addField(JsonNode body) {
@@ -203,11 +207,11 @@ public final class Inventory {
     return live;
   }
 
-  public ConstraintRecord constraint(String id) {
+  public @Nullable ConstraintRecord constraint(@Nullable String id) {
     return id == null ? null : constraints.get(id);
   }
 
-  public FieldRecord field(String id) {
+  public @Nullable FieldRecord field(@Nullable String id) {
     return id == null ? null : fields.get(id);
   }
 
@@ -237,8 +241,9 @@ public final class Inventory {
     for (FieldRecord record : fields.values()) {
       FieldKey key = new FieldKey(record.identifier(), record.version());
       byCde.computeIfAbsent(key, ignored -> new ArrayList<>()).add(record);
-      if (record.previousVersion() != null) {
-        successors.computeIfAbsent(record.previousVersion(), ignored -> new ArrayList<>()).add(record);
+      String previousVersion = record.previousVersion();
+      if (previousVersion != null) {
+        successors.computeIfAbsent(previousVersion, ignored -> new ArrayList<>()).add(record);
       }
     }
   }
@@ -288,7 +293,8 @@ public final class Inventory {
       ObjectNode n = fl.addObject().put("id", r.id()).put("identifier", r.identifier()).put("version", r.version())
           .put("status", r.status()).put("previousVersion", r.previousVersion())
           .put("boundId", r.boundId()).put("boundVersion", r.boundVersion());
-      n.set("rules", Canonical.sorted(r.effectiveRules()));
+      JsonNode effectiveRules = r.effectiveRules();
+      n.set("rules", effectiveRules == null ? f.nullNode() : Canonical.sorted(effectiveRules));
       // The planner reads the input type and temporal granularity to decide whether a field can be rebound.
       JsonNode ui = r.body().get("_ui");
       if (ui != null && ui.isObject()) {
@@ -302,8 +308,9 @@ public final class Inventory {
           n.set("ui", Canonical.sorted(presentation));
         }
       }
-      n.set("properties", Canonical.sorted(r.body().path("properties").isMissingNode() ? null
-          : f.textNode(String.join(",", fieldNames(r.body().path("properties"))))));
+      JsonNode properties = r.body().path("properties");
+      n.set("properties", properties.isMissingNode() ? f.nullNode()
+          : Canonical.sorted(f.textNode(String.join(",", fieldNames(properties)))));
     });
     ArrayNode m = root.putArray("missing");
     missing.forEach(m::add);
@@ -322,7 +329,7 @@ public final class Inventory {
     return names;
   }
 
-  private static String text(JsonNode node, String name) {
+  private static @Nullable String text(JsonNode node, String name) {
     JsonNode value = node.get(name);
     return value == null || value.isNull() ? null : value.asText();
   }

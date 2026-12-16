@@ -1,5 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct.mapping;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 
@@ -26,7 +28,7 @@ public final class CodeIris {
   }
 
   /** The exact code encoded in an IRI minted by {@link #iri}, or null when the IRI is not one of them. */
-  public static String code(String namespace, String domainPublicId, String iri) {
+  public static @Nullable String code(String namespace, String domainPublicId, @Nullable String iri) {
     String prefix = (namespace.endsWith("/") ? namespace : namespace + "/") + encode(domainPublicId) + "/codes/";
     if (iri == null || !iri.startsWith(prefix)) {
       return null;
