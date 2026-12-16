@@ -1,15 +1,10 @@
 package org.metadatacenter.cadsr.ingestor.util;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import org.metadatacenter.cadsr.category.schema.CSI;
 import org.metadatacenter.cadsr.category.schema.ClassificationScheme;
 import org.metadatacenter.cadsr.category.schema.Classifications;
 import org.metadatacenter.cadsr.category.schema.Context;
-import org.metadatacenter.cadsr.cde.schema.CLASSIFICATIONSLIST;
-import org.metadatacenter.cadsr.cde.schema.DataElement;
 import org.metadatacenter.cadsr.ingestor.category.*;
-import org.metadatacenter.cadsr.ingestor.cde.CdeStats;
-import org.metadatacenter.cadsr.ingestor.cde.CdeSummary;
 import org.metadatacenter.cadsr.ingestor.util.Constants.CedarServer;
 import org.metadatacenter.model.ModelNodeNames;
 import org.slf4j.Logger;
@@ -22,8 +17,6 @@ import java.io.*;
 import java.util.*;
 
 import static org.metadatacenter.cadsr.ingestor.util.Constants.CADSR_CATEGORY_SCHEMA_ORG_ID;
-import static org.metadatacenter.cadsr.ingestor.util.Constants.CDE_CATEGORY_IDS_FIELD;
-import static org.metadatacenter.model.ModelNodeNames.JSON_LD_ID;
 
 public class CategoryUtil {
 
@@ -124,7 +117,6 @@ public class CategoryUtil {
     return categories;
   }
 
-
   private static Category generateCategory(String name, Optional<String> ctxLocalId, Optional<String> csLocalId,
                                            Optional<String> publicId,
                                            Optional<String> longName, Optional<String> type, String version,
@@ -168,30 +160,6 @@ public class CategoryUtil {
     String categoryId = generateCategoryLocalId(name, publicId, version);
     return parentCategoryUniqueId + "/" + categoryId;
 
-  }
-
-  public static Map<String, String> getCategoryUniqueIdsFromCategoryTree(JsonNode cedarCategoryTree) {
-    return getCategoryUniqueIds(cedarCategoryTree, new HashMap<>());
-  }
-
-  // Generates a map of categoryId to cedarCategoryId
-  private static Map<String, String> getCategoryUniqueIds(JsonNode category, Map<String, String> categoryUniqueIds) {
-
-    if (category.hasNonNull(JSON_LD_ID) && category.hasNonNull(ModelNodeNames.SCHEMA_ORG_IDENTIFIER)) {
-      categoryUniqueIds.put(category.get(ModelNodeNames.SCHEMA_ORG_IDENTIFIER).asText(),
-          category.get(JSON_LD_ID).asText());
-    }
-
-    if (category.hasNonNull(Constants.CEDAR_CATEGORY_CHILDREN_FIELD_NAME)) {
-      JsonNode children = category.get(Constants.CEDAR_CATEGORY_CHILDREN_FIELD_NAME);
-      if (children.isArray()) {
-        for (JsonNode childCategory : children) {
-          getCategoryUniqueIds(childCategory, categoryUniqueIds);
-        }
-      }
-    }
-
-    return categoryUniqueIds;
   }
 
   /**
@@ -246,120 +214,7 @@ public class CategoryUtil {
   }
 
   /**
-   * Extracts the category ids from a dataElement without performing a full parsing of the data element. As explained
-   * in Category.java, the CDEs XML file does not provide more than three levels, so this field will make it possible
-   * to link CDES to categories. Some categories have the same cadsrId but different uniqueId because the
-   * classification scheme items are at different levels (e.g., 3 vs 4).
-   */
-  public static List<String> extractCategoryIdsFromCdeField(DataElement dataElement) {
-    List<String> categoryIds = new ArrayList<>();
-    final CLASSIFICATIONSLIST classificationsList = dataElement.getCLASSIFICATIONSLIST();
-
-    if (classificationsList != null) {
-      classificationsList.getCLASSIFICATIONSLISTITEM().stream().forEach(item -> {
-
-        String ctxName = item.getClassificationScheme().getContextName().getContent();
-        String ctxVersion = item.getClassificationScheme().getContextVersion().getContent();
-        String ctxLocalId = CategoryUtil.generateCategoryLocalId(ctxName, Optional.empty(), ctxVersion);
-
-        String csName = item.getClassificationScheme().getPreferredName().getContent();
-        String csPublicId = item.getClassificationScheme().getPublicId().getContent();
-        String csVersion = item.getClassificationScheme().getVersion().getContent();
-        String csLocalId = CategoryUtil.generateCategoryLocalId(csName, Optional.of(csPublicId), csVersion);
-
-        String csiName = item.getClassificationSchemeItemName().getContent();
-        String csiPublicId = item.getCsiPublicId().getContent();
-        String csiVersion = item.getCsiVersion().getContent();
-        String categoryId = CategoryUtil.generateCategoryLocalId(csiName,
-            Optional.of(csiPublicId), csiVersion);
-
-        String cadsrCategoryId = CategoryUtil.generateCadsrCategoryId(categoryId, Optional.of(ctxLocalId),
-            Optional.of(csLocalId));
-
-        if (!categoryIds.contains(cadsrCategoryId)) {
-          categoryIds.add(cadsrCategoryId);
-        }
-      });
-    }
-    return categoryIds;
-  }
-
-  /**
-   * Extracts the category's caDSR identifiers from a CDE field.
-   */
-  public static List<String> extractCategoryCadsrIdsFromCdeField(Map<String, Object> cdeFieldMap) {
-    if (cdeFieldMap.containsKey(CDE_CATEGORY_IDS_FIELD)) {
-      return (List) cdeFieldMap.get(CDE_CATEGORY_IDS_FIELD);
-    } else {
-      logger.warn("No categories found for CDE: " + cdeFieldMap.get(JSON_LD_ID));
-      return new ArrayList<>();
-    }
-  }
-
-  public static List<String> extractCategoryCedarIdsFromCdeField(DataElement cde,
-                                                                 Map<String, Set<String>> categoryCadsrIdsToCategoryCedarIds) {
-    Map<String, Object> cdeFieldMap = CdeUtil.getFieldMapFromDataElement(cde);
-    if (cdeFieldMap != null) {
-      return extractCategoryCedarIdsFromCdeField(cdeFieldMap, categoryCadsrIdsToCategoryCedarIds);
-    }
-    else {
-      logger.warn("Couldn't extract cdeFieldMap from the CDE because the CDE was skipped.");
-      return new ArrayList<>();
-    }
-  }
-
-  public static List<String> extractCategoryCedarIdsFromCdeField(Map<String, Object> cdeFieldMap,
-                                                                 Map<String, Set<String>> categoryCadsrIdsToCategoryCedarIds) {
-    List<String> categoryCadsrIds = new ArrayList<>();
-    if (cdeFieldMap.containsKey(CDE_CATEGORY_IDS_FIELD)) {
-      categoryCadsrIds = (List) cdeFieldMap.get(CDE_CATEGORY_IDS_FIELD);
-    } else {
-      logger.warn("No categories found for CDE: " + cdeFieldMap.get(JSON_LD_ID));
-    }
-    List<String> categoryCedarIds = new ArrayList<>();
-    for (String categoryCadsrId : categoryCadsrIds) {
-      if (categoryCadsrIdsToCategoryCedarIds.containsKey(categoryCadsrId)) {
-        categoryCedarIds.addAll(categoryCadsrIdsToCategoryCedarIds.get(categoryCadsrId));
-      } else {
-        logger.error("Error: Category referenced from the CDE is not in the categories XML: " + categoryCadsrId);
-        CategoryStats.getInstance().idsOfCategoriesNotFoundInSource.add(categoryCadsrId);
-      }
-    }
-    return categoryCedarIds;
-  }
-
-  /**
-   * Translates a map based on category unique Ids to a map that uses category caDSR ids as keys (see Category.java
-   * to understand the difference between category caDSR ids and category unique ids)
-   */
-  public static Map<String, Set<String>> generateCategoryCadsrIdsToCedarCategoryIdsMap(Map<String, String> categoryUniqueIdsToCedarCategoryIdsMap) {
-    Map<String, Set<String>> categoryCadsrIdsToCedarCategoryIdsMap = new HashMap<>();
-    for (String categoryUniqueId : categoryUniqueIdsToCedarCategoryIdsMap.keySet()) {
-      String categoryCadsrId = categoryUniqueIdToCadsrId(categoryUniqueId);
-      if (categoryCadsrIdsToCedarCategoryIdsMap.containsKey(categoryCadsrId)) {
-        Set<String> cedarCategoryIds = categoryCadsrIdsToCedarCategoryIdsMap.get(categoryCadsrId);
-        cedarCategoryIds.add(categoryUniqueIdsToCedarCategoryIdsMap.get(categoryUniqueId));
-      }
-      else {
-        Set<String> cedarCategoryIds = new HashSet<>();
-        cedarCategoryIds.add(categoryUniqueIdsToCedarCategoryIdsMap.get(categoryUniqueId));
-        categoryCadsrIdsToCedarCategoryIdsMap.put(categoryCadsrId, cedarCategoryIds);
-      }
-    }
-    return categoryCadsrIdsToCedarCategoryIdsMap;
-  }
-
-  public static String categoryUniqueIdToCadsrId(String categoryUniqueId) {
-    String[] categoryIdsFromRoot = categoryUniqueId.split("/");
-    if (categoryIdsFromRoot.length <= 4) { // 4 because NCI CaDSR root + Context + CS + CSI
-      return categoryUniqueId;
-    } else {
-      return categoryIdsFromRoot[0] + "/" + categoryIdsFromRoot[1] + "/" + categoryIdsFromRoot[2] + "/" + categoryIdsFromRoot[categoryIdsFromRoot.length - 1];
-    }
-  }
-
-  /**
-   * Deletes all NCI caDSR categories. It does not remove neither the root category nor the NCI Cadsr root category.
+   * Deletes caDSR descendants, preserving the CEDAR and caDSR roots.
    */
   public static void deleteAllNciCadsrCategories(CedarServer cedarEnvironment, String apiKey) throws IOException {
     Map<String, CategorySummary> allCategoriesMap =
@@ -370,44 +225,4 @@ public class CategoryUtil {
       CedarServices.deleteCategory(categorySummary.getCedarId(), cedarEnvironment, apiKey);
     }
   }
-
-  /**
-   * Creates any missing CDE-Category relations
-   */
-  public static void reviewCdeCategoryRelations(List<DataElement> newDataElements,
-                                                 Map<String, CdeSummary> existingCdesMap,
-                                                 CedarServer cedarEnvironment, String apiKey) throws IOException {
-
-    if (newDataElements.size() > 0 && existingCdesMap.size() > 0) {
-
-      // Read the categoryIds from CEDAR to be able to link CDEs to them
-      Map<String, String> categoryUniqueIdsToCedarCategoryIds =
-          CedarServices.getCategoryUniqueIdsToCedarCategoryIdsMap(cedarEnvironment, apiKey);
-      Map<String, Set<String>> categoryCadsrIdsToCedarCategoryIds =
-          CategoryUtil.generateCategoryCadsrIdsToCedarCategoryIdsMap(categoryUniqueIdsToCedarCategoryIds);
-
-      for (DataElement cde : newDataElements) {
-        String cdeId = CdeUtil.generateCdeUniqueId(cde);
-        List<String> expectedCategoryCedarIds = CategoryUtil.extractCategoryCedarIdsFromCdeField(cde,
-            categoryCadsrIdsToCedarCategoryIds);
-        if (existingCdesMap.containsKey(cdeId)) {
-          CdeSummary existingCdeSummary = existingCdesMap.get(cdeId);
-          List<String> existingCategoryCedarIds = existingCdeSummary.getCategoryCedarIds();
-          List<String> missingCdeToCategoryAttachments = new ArrayList<>();
-          for (String expectedCategoryCedarId : expectedCategoryCedarIds) {
-            if (!existingCategoryCedarIds.contains(expectedCategoryCedarId)) {
-              logger.info("Found missing CDE-Category relation. CDE Id: " + cdeId + "; Category CEDAR Id: " + expectedCategoryCedarId);
-              missingCdeToCategoryAttachments.add(expectedCategoryCedarId);
-            }
-          }
-          if (missingCdeToCategoryAttachments.size() > 0) {
-            CdeStats.getInstance().numberOfMissingCdeToCategoryRelations += missingCdeToCategoryAttachments.size();
-            CedarServices.attachCdeToCategories(existingCdeSummary.getCedarId(), missingCdeToCategoryAttachments, true,
-                CedarServerUtil.getAttachCategoriesEndpoint(cedarEnvironment), apiKey);
-          }
-        }
-      }
-    }
-  }
-
 }

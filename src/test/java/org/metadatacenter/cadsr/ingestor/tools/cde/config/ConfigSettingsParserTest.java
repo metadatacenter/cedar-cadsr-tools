@@ -2,84 +2,49 @@ package org.metadatacenter.cadsr.ingestor.tools.cde.config;
 
 import org.apache.commons.cli.ParseException;
 import org.junit.jupiter.api.Test;
-import org.metadatacenter.cadsr.ingestor.util.Constants;
 import org.metadatacenter.cadsr.ingestor.util.Constants.CedarServer;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.List;
 
-/**
- * The updater runs unattended against a CEDAR deployment, so its arguments are checked before it touches anything:
- * where to write, what to update, and where the categories and CDEs come from, either local archives or NCI's FTP
- * server with all three of its credentials.
- */
+import static org.junit.jupiter.api.Assertions.*;
+
 class ConfigSettingsParserTest {
-
-  private static final String[] REQUIRED = {"-k", "key", "-f", "https://repo.metadatacenter.orgx/folders/f", "-s", "local"};
+  private ConfigSettings parse(String options) throws ParseException {
+    return ConfigSettingsParser.parseOrRefuse(options.split(" "));
+  }
 
   @Test
-  void localArchivesNeedNothingMore() throws Exception {
-    ConfigSettings settings = ConfigSettingsParser.parseOrRefuse(with("-t", "-G", "categories.zip", "-c", "-E",
-        "cdes.zip", "-x", "exec", "-o", "onto"));
-
-    assertTrue(settings.getUpdateCategories());
-    assertTrue(settings.getUpdateCdes());
-    assertFalse(settings.getDeleteCategories());
-    assertEquals("key", settings.getCadsrAdminApikey());
-    assertEquals("https://repo.metadatacenter.orgx/folders/f", settings.getCedarCdeFolderId());
+  void categoriesOnlyFromLocalArchive() throws Exception {
+    ConfigSettings settings = parse("--server local --apikey key --update-categories --categories-file categories.zip");
     assertEquals(CedarServer.LOCAL, settings.getCedarServer());
+    assertEquals("key", settings.getCadsrAdminApikey());
+    assertTrue(settings.getUpdateCategories());
+    assertFalse(settings.getDeleteCategories());
     assertEquals("categories.zip", settings.getCategoriesFilePath());
-    assertEquals("cdes.zip", settings.getCdesFilePath());
-    assertEquals("exec", settings.getExecutionFolder());
-    assertEquals("onto", settings.getOntologyOutputFolderPath());
     assertNull(settings.getFtpHost());
+    assertTrue(parse("-s staging -k key -f ignored -d").getDeleteCategories());
   }
 
   @Test
-  void theFoldersDefaultWhenNotGiven() throws Exception {
-    ConfigSettings settings = ConfigSettingsParser.parseOrRefuse(with("-d"));
-    assertTrue(settings.getDeleteCategories());
-    assertFalse(settings.getUpdateCategories());
-    assertFalse(settings.getUpdateCdes());
-    assertEquals(Constants.EXECUTION_FOLDER, settings.getExecutionFolder());
-    assertEquals(Constants.ONTOLOGY_FOLDER, settings.getOntologyOutputFolderPath());
-  }
-
-  @Test
-  void theFtpServerNeedsHostUserAndPassword() throws Exception {
-    ConfigSettings settings = ConfigSettingsParser.parseOrRefuse(with("-t", "-g", "cats", "-c", "-e", "cdes",
-        "-h", "ftp.example.org", "-u", "user", "-p", "password"));
-    assertEquals("cats", settings.getFtpCategoriesFolder());
-    assertEquals("cdes", settings.getFtpCdesFolder());
-    assertEquals("ftp.example.org", settings.getFtpHost());
+  void requiresOneSourceAndCompleteCredentialsForDownloads() throws Exception {
+    String update = "-s local -k key -t";
+    for (String invalid : List.of("-s local -k key", "-k key -d", "-s local -d", "-s invalid -k key -d", update,
+        update + " -g a -G b", update + " -g a -u user -p secret", update + " -g a -h host -p secret",
+        update + " -g a -h host -u user", update + " -G file unexpected")) {
+      assertThrows(ParseException.class, () -> parse(invalid), invalid);
+    }
+    ConfigSettings settings = parse(update + " -g categories -h host -u user -p secret");
+    assertEquals("categories", settings.getFtpCategoriesFolder());
+    assertEquals("host", settings.getFtpHost());
     assertEquals("user", settings.getFtpUser());
-    assertEquals("password", settings.getFtpPassword());
-
-    assertThrows(ParseException.class, () -> ConfigSettingsParser.parseOrRefuse(with("-t", "-g", "cats",
-        "-h", "ftp.example.org", "-u", "user")), "a missing password is refused");
+    assertEquals("secret", settings.getFtpPassword());
   }
 
   @Test
-  void anUnrunnableListIsRefused() {
-    assertThrows(ParseException.class, () -> ConfigSettingsParser.parseOrRefuse(new String[]{"-k", "key"}),
-        "the folder and the server are required");
-    assertThrows(ParseException.class, () -> ConfigSettingsParser.parseOrRefuse(with("-t")),
-        "updating categories needs a source of them");
-    assertThrows(ParseException.class, () -> ConfigSettingsParser.parseOrRefuse(with("-c")),
-        "updating CDEs needs a source of them");
-    assertThrows(ParseException.class, () -> ConfigSettingsParser.parseOrRefuse(new String[]{"-k", "key", "-f",
-        "f", "-s", "test"}), "an unknown server is refused");
-    assertThrows(ParseException.class, () -> ConfigSettingsParser.parseOrRefuse(with("-t", "-g", "cats", "-G",
-        "categories.zip")), "the FTP folder and the local archive are alternatives");
-  }
-
-  private static String[] with(String... more) {
-    String[] args = new String[REQUIRED.length + more.length];
-    System.arraycopy(REQUIRED, 0, args, 0, REQUIRED.length);
-    System.arraycopy(more, 0, args, REQUIRED.length, more.length);
-    return args;
+  void rejectsRetiredFlagsEvenWithAValidCategoryOperation() {
+    for (String flag : List.of("-c", "-e cdes", "-E cdes.zip", "-o folder", "--update-cdes", "--ontology-folder dir")) {
+      assertThrows(ParseException.class, () -> parse("-s local -k key -t -G categories.zip " + flag), flag);
+      assertThrows(ParseException.class, () -> parse("-s local -k key -d " + flag), flag);
+    }
   }
 }

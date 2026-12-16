@@ -1,7 +1,6 @@
 package org.metadatacenter.cadsr.ingestor.util;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import java.nio.charset.StandardCharsets;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,30 +9,26 @@ import java.io.*;
 import java.net.HttpURLConnection;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
 public class GeneralUtil {
 
-  private static final Logger logger = LoggerFactory.getLogger(CdeUtil.class);
+  private static final Logger logger = LoggerFactory.getLogger(GeneralUtil.class);
 
   public static String getSha1(String input) {
-    MessageDigest mDigest = null;
     try {
-      mDigest = MessageDigest.getInstance("SHA1");
+      byte[] digest = MessageDigest.getInstance("SHA-1").digest(input.getBytes(StandardCharsets.UTF_8));
+      return HexFormat.of().formatHex(digest);
     } catch (NoSuchAlgorithmException e) {
-      e.printStackTrace();
+      throw new IllegalStateException("SHA-1 unavailable for category comparison", e);
     }
-    byte[] result = mDigest.digest(input.getBytes(StandardCharsets.UTF_8));
-    StringBuilder sb = new StringBuilder();
-    for (byte b : result) {
-      sb.append(Integer.toString((b & 0xff) + 0x100, 16).substring(1));
-    }
-    return sb.toString();
   }
 
   public static String getValueOrNull(String input) {
@@ -154,15 +149,12 @@ public class GeneralUtil {
     return null;
   }
 
-  public static String convertMapToJson(Map map) {
-    ObjectMapper objectMapper = new ObjectMapper();
-    String json = null;
+  public static String convertMapToJson(Map<?, ?> map) {
     try {
-      json = objectMapper.writeValueAsString(map);
+      return new ObjectMapper().writeValueAsString(map);
     } catch (JsonProcessingException e) {
-      e.printStackTrace();
+      throw new IllegalArgumentException("Cannot serialize CEDAR JSON", e);
     }
-    return json;
   }
 
   public static boolean isNullOrEmpty(String value) {

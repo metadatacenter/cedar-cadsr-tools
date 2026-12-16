@@ -1,7 +1,5 @@
 package org.metadatacenter.cadsr.ingestor.cde;
 
-import com.google.common.collect.Lists;
-
 import java.util.List;
 
 public class CadsrStatus {
@@ -11,7 +9,7 @@ public class CadsrStatus {
   public final static String DRAFT_NEW = "DRAFT NEW";
   public final static String RELEASED = "RELEASED";
 
-  public static final List<String> STATUS_LIST = Lists.newArrayList(
+  public static final List<String> STATUS_LIST = List.of(
       RELEASED
   );
 }

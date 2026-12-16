@@ -13,10 +13,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Keeps the direct importer free of the OWL and BioPortal path, and keeps the legacy tools independent of it. The
+ * Checks every importer entry point, including form conversion and category updates. The
  * check reads the source tree, so it runs from the module directory as Maven runs tests.
  */
 class IsolationTest {
@@ -32,8 +33,8 @@ class IsolationTest {
       "org.metadatacenter.cadsr.ingestor.util.Constants");
 
   private static final List<String> FORBIDDEN = List.of(
-      "org.semanticweb", "owlapi", "ValueSetsOntologyManager", "ValueSetUtil", "CedarServices", "bioportal",
-      "BioPortal", "ontology/load");
+      "org.semanticweb", "owlapi", "ValueSetsOntologyManager", "ValueSetUtil", "integrated-search", "bioportal",
+      "BioPortal", "ontology/load", "load-valuesets-ontology", "data.bioontology.org");
 
   private static List<Path> javaFiles(Path root) throws IOException {
     assertTrue(Files.isDirectory(root), "Run from the module directory; missing " + root.toAbsolutePath());
@@ -43,11 +44,11 @@ class IsolationTest {
   }
 
   @Test
-  void theDirectPathUsesNoOntologyOrBioPortalCode() throws IOException {
+  void theImporterUsesNoOntologyOrBioPortalCode() throws IOException {
     List<String> problems = new ArrayList<>();
     Pattern legacyImport = Pattern.compile("^import (static )?(org\\.metadatacenter\\.cadsr\\.ingestor\\.[\\w.]+);",
         Pattern.MULTILINE);
-    for (Path file : javaFiles(DIRECT)) {
+    for (Path file : javaFiles(MAIN)) {
       // Comments may explain what the path avoids; only code counts.
       String text = Files.readString(file).replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("(?m)^\\s*//.*$", "");
       boolean guard = file.getFileName().toString().equals("OutboundGuard.java");
@@ -56,6 +57,12 @@ class IsolationTest {
           problems.add(file + " mentions " + token);
         }
       }
+      if (text.toLowerCase(Locale.ROOT).contains("\".owl\"") && !guard) {
+        problems.add(file + " names an OWL file");
+      }
+      if (!file.startsWith(DIRECT)) {
+        continue;
+      }
       Matcher m = legacyImport.matcher(text);
       while (m.find()) {
         String imported = m.group(2);
@@ -63,39 +70,12 @@ class IsolationTest {
           problems.add(file + " imports legacy class " + imported);
         }
       }
-      if (text.toLowerCase(Locale.ROOT).contains("\".owl\"") && !guard) {
-        problems.add(file + " names an OWL file");
-      }
     }
     assertTrue(problems.isEmpty(), String.join("\n", problems));
   }
 
   @Test
-  void theAllowedLegacyClassesStayFreeOfOntologyCode() throws IOException {
-    List<String> problems = new ArrayList<>();
-    for (String className : ALLOWED_LEGACY) {
-      Path file = Path.of("src/main/java", className.replace('.', '/') + ".java");
-      String text = Files.readString(file);
-      for (String token : List.of("org.semanticweb", "owlapi", "ValueSetsOntologyManager", "CedarServices")) {
-        if (text.contains(token)) {
-          problems.add(file + " now mentions " + token + "; the direct path must stop using it");
-        }
-      }
-    }
-    assertTrue(problems.isEmpty(), String.join("\n", problems));
-  }
-
-  @Test
-  void theLegacyToolsDoNotDependOnTheDirectPath() throws IOException {
-    List<String> problems = new ArrayList<>();
-    for (Path file : javaFiles(MAIN)) {
-      if (file.startsWith(DIRECT)) {
-        continue;
-      }
-      if (Files.readString(file).contains("org.metadatacenter.cadsr.ingestor.direct")) {
-        problems.add(file.toString());
-      }
-    }
-    assertTrue(problems.isEmpty(), "Legacy sources that use the direct path: " + problems);
+  void noOwlApiOnTheClasspath() {
+    assertNull(getClass().getResource("/org/semanticweb/owlapi/apibinding/OWLManager.class"));
   }
 }

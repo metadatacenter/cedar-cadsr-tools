@@ -1,15 +1,13 @@
 # Direct caDSR Import
 
-The legacy CDE updater turns every caDSR value domain into terms of a generated OWL ontology, the CADSR-VS
-ontology, and loads that ontology into BioPortal so that CEDAR fields can refer to it. A field's permissible values
-therefore depend on an external terminology service and on an ontology rebuild after every caDSR release.
+The importer publishes each supported caDSR value domain as a standalone CEDAR value
+constraint and binds each CDE field to its exact published revision. Only the CEDAR
+resource server is needed for a connected import. An offline plan reads local files.
 
-The direct importer removes that dependency. It publishes each caDSR value domain as a standalone CEDAR value
-constraint and binds each CDE field to the exact published revision of its domain. The importer produces no
-ontology, loads nothing into BioPortal and calls no terminology route. It talks only to the CEDAR resource server.
-
-The direct importer runs beside the legacy tools and shares no state with them. The legacy updater stays in place
-until the direct path reaches parity. The direct path still needs one legacy step, the category update.
+The former combined CDE and classification updater has been retired. Use the
+[category updater](../README.md#update-categories) separately when refreshing the
+caDSR tree. The importer retains historical answer identifiers for the migration
+crosswalk. It generates no ontology and makes no BioPortal requests.
 
 ## How caDSR Records Become CEDAR Artifacts
 
@@ -144,13 +142,13 @@ reason code.
 caDSR states a display format, such as `YYYY-MM-DD`, but no pattern. The importer reports the format and does not
 invent a regular expression.
 
-## Obtaining a bulk export without the nightly updater
+## Obtaining a bulk export
 
 NCI publishes [CDE XML](https://cadsr.nci.nih.gov/ftp/caDSR_Downloads/CDE/XML/) and
 [classifications](https://cadsr.nci.nih.gov/ftp/caDSR_Downloads/Classifications/XML/)
 over HTTPS. The bulk files can be read independently of the individual-record API. A first
 offline plan requires only the CDE archive, a private work directory and a built importer.
-The planner does not contact CEDAR, BioPortal or the old FTP updater.
+The offline planner operates entirely on the downloaded files.
 
 Check the two directory timestamps separately. The rolling CDE filename can point to a different
 date each time. Use the [dated CDE archive](https://cadsr.nci.nih.gov/ftp/caDSR_Downloads/CDE/XML_Archive/)
@@ -376,7 +374,8 @@ Changing any of the following options changes the plan digest.
   predecessor if the server carries them over. If attaching categories fails, the field stays bound and published
   and the apply report contains a warning. Categories are not attached again automatically.
 - Boolean and URI domains, and temporal datatypes that do not identify one temporal type, are not converted.
-- The forms translator still uses the legacy path.
+- The [form translator](../README.md#translate-a-form) can match explicit local codes.
+  Questions that still depend on external value sets need a materialized list before translation.
 
 ## Local verification
 

@@ -1,7 +1,5 @@
 package org.metadatacenter.cadsr.ingestor.util;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.xml.bind.JAXBContext;
 import org.junit.jupiter.api.Test;
 import org.metadatacenter.cadsr.category.schema.CSI;
@@ -9,7 +7,6 @@ import org.metadatacenter.cadsr.category.schema.ClassificationScheme;
 import org.metadatacenter.cadsr.category.schema.Classifications;
 import org.metadatacenter.cadsr.category.schema.Context;
 import org.metadatacenter.cadsr.ingestor.category.Category;
-import org.metadatacenter.cadsr.ingestor.category.CategoryStats;
 import org.metadatacenter.cadsr.ingestor.category.CategorySummary;
 
 import java.io.ByteArrayInputStream;
@@ -18,8 +15,6 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -28,9 +23,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.metadatacenter.cadsr.ingestor.util.Constants.CADSR_CATEGORY_SCHEMA_ORG_ID;
-import static org.metadatacenter.cadsr.ingestor.util.Constants.CDE_CATEGORY_IDS_FIELD;
 
 /**
  * The conversion of caDSR classifications into the categories CEDAR imports: a context at the root, its
@@ -122,51 +115,6 @@ class CategoryUtilTest {
         CategoryUtil.generateCadsrCategoryId("6_V1", Optional.of("ctx"), Optional.of("cs")));
     assertEquals(CADSR_CATEGORY_SCHEMA_ORG_ID + "/ctx/6_V1",
         CategoryUtil.generateCadsrCategoryId("6_V1", Optional.of("ctx"), Optional.empty()));
-  }
-
-  /**
-   * Categories that share a caDSR identifier, an item filed under two parents in one scheme, are each attached to
-   * the CDEs that name that identifier.
-   */
-  @Test
-  void aCaDsrIdentifierFindsEveryCategoryItStandsFor() {
-    String scheme = CADSR_CATEGORY_SCHEMA_ORG_ID + "/ctx/cs";
-    Map<String, String> uniqueIdsToCedarIds = Map.of(
-        scheme + "/5_V1", "cedar-5",
-        scheme + "/5_V1/6_V1", "cedar-6-under-5",
-        scheme + "/7_V1/6_V1", "cedar-6-under-7");
-
-    Map<String, Set<String>> cadsrIdsToCedarIds =
-        CategoryUtil.generateCategoryCadsrIdsToCedarCategoryIdsMap(uniqueIdsToCedarIds);
-
-    assertEquals(Map.of(
-        scheme + "/5_V1", Set.of("cedar-5"),
-        scheme + "/6_V1", Set.of("cedar-6-under-5", "cedar-6-under-7")), cadsrIdsToCedarIds);
-
-    String unknown = scheme + "/9_V1";
-    Map<String, Object> cde = new HashMap<>();
-    cde.put(CDE_CATEGORY_IDS_FIELD, List.of(scheme + "/6_V1", unknown));
-    assertEquals(Set.of("cedar-6-under-5", "cedar-6-under-7"),
-        new HashSet<>(CategoryUtil.extractCategoryCedarIdsFromCdeField(cde, cadsrIdsToCedarIds)));
-    assertTrue(CategoryStats.getInstance().idsOfCategoriesNotFoundInSource.contains(unknown),
-        "a category the CDE names and the categories file lacks is reported");
-    assertEquals(List.of(scheme + "/6_V1", unknown), CategoryUtil.extractCategoryCadsrIdsFromCdeField(cde));
-    assertEquals(List.of(), CategoryUtil.extractCategoryCadsrIdsFromCdeField(new HashMap<>()));
-  }
-
-  /** The category tree CEDAR serves is read into a map from caDSR unique identifier to CEDAR identifier. */
-  @Test
-  void theCedarTreeIsReadIntoIdentifiers() throws Exception {
-    JsonNode tree = new ObjectMapper().readTree("""
-        {"@id": "root", "children": [
-          {"@id": "cedar-cadsr", "schema:identifier": "CADSR-CATEGORY-ID", "children": [
-            {"@id": "cedar-ctx", "schema:identifier": "CADSR-CATEGORY-ID/ctx", "children": []}]},
-          {"@id": "cedar-other", "schema:identifier": "OTHER"}]}""");
-
-    Map<String, String> ids = CategoryUtil.getCategoryUniqueIdsFromCategoryTree(tree);
-
-    assertEquals(Map.of("CADSR-CATEGORY-ID", "cedar-cadsr", "CADSR-CATEGORY-ID/ctx", "cedar-ctx",
-        "OTHER", "cedar-other"), ids);
   }
 
   /** The updater manages the categories below caDSR's root and leaves the root and everything else alone. */

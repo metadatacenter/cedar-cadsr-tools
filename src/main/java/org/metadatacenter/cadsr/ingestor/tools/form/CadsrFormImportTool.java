@@ -1,8 +1,8 @@
 package org.metadatacenter.cadsr.ingestor.tools.form;
 
-import com.google.common.base.Stopwatch;
 import org.metadatacenter.cadsr.form.schema.Form;
 import org.metadatacenter.cadsr.ingestor.form.FormUtil;
+import org.metadatacenter.cadsr.ingestor.form.FormParseResult;
 import org.metadatacenter.cadsr.ingestor.tools.form.config.ConfigSettings;
 import org.metadatacenter.cadsr.ingestor.tools.form.config.ConfigSettingsParser;
 import org.metadatacenter.cadsr.ingestor.util.GeneralUtil;
@@ -20,13 +20,22 @@ public class CadsrFormImportTool {
 
   private static final Logger logger = LoggerFactory.getLogger(CadsrFormImportTool.class);
 
-  public static void main(String[] args) {
+  public static void main(String[] args) throws IOException, JAXBException {
+    run(args, FormUtil::getTemplateMapFromForm);
+  }
 
-    final Stopwatch stopwatch = Stopwatch.createStarted();
+  @FunctionalInterface
+  interface Translator {
+    FormParseResult translate(Form form, String reportId) throws IOException;
+  }
+
+  static void run(String[] args, Translator translator) throws IOException, JAXBException {
+
+    long startNanos = System.nanoTime();
     final LocalDateTime startTime = LocalDateTime.now();
     ConfigSettings settings = ConfigSettingsParser.parse(args);
 
-    try {
+    try (var input = new FileInputStream(settings.getFormFilePath())) {
       logger.info("#####################################################################");
       logger.info("#              CEDAR - caDSR Form Ingestion Tool                    #");
       logger.info("#####################################################################");
@@ -37,24 +46,19 @@ public class CadsrFormImportTool {
 
       logger.info("Reading input form: " + settings.getFormFilePath());
 
-      Form form = FormUtil.getForm(new FileInputStream(settings.getFormFilePath()));
+      Form form = FormUtil.getForm(input);
 
-      Map templateMap = FormUtil.getTemplateMapFromForm(form, "sampleId").getTemplateMap();
+      Map<String, Object> templateMap = translator.translate(form, "sampleId").getTemplateMap();
 
       System.out.println(GeneralUtil.convertMapToJson(templateMap));
 
-      printSummary(stopwatch, startTime);
-
-    } catch (IOException | JAXBException e) {
-      logger.error("Error: " + e.getMessage());
-      e.printStackTrace();
-    } finally {
+      printSummary(startNanos, startTime);
 
     }
   }
 
-  private static void printSummary(Stopwatch stopwatch, LocalDateTime startTime) {
-    long elapsedTimeInSeconds = stopwatch.elapsed(TimeUnit.SECONDS);
+  private static void printSummary(long startNanos, LocalDateTime startTime) {
+    long elapsedTimeInSeconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startNanos);
     long hours = elapsedTimeInSeconds / 3600;
     long minutes = (elapsedTimeInSeconds % 3600) / 60;
     long seconds = (elapsedTimeInSeconds % 60);

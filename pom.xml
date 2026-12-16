@@ -49,11 +49,6 @@
 
     <dependency>
       <groupId>org.metadatacenter</groupId>
-      <artifactId>cedar-config-library</artifactId>
-    </dependency>
-
-    <dependency>
-      <groupId>org.metadatacenter</groupId>
       <artifactId>cedar-model-library</artifactId>
     </dependency>
 
@@ -72,10 +67,6 @@
     </dependency>
 
     <dependency>
-      <groupId>com.google.guava</groupId>
-      <artifactId>guava</artifactId>
-    </dependency>
-    <dependency>
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>
     </dependency>
@@ -86,28 +77,12 @@
     <dependency>
       <groupId>ch.qos.logback</groupId>
       <artifactId>logback-classic</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>ch.qos.logback</groupId>
-      <artifactId>logback-core</artifactId>
+      <scope>runtime</scope>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter</artifactId>
+      <artifactId>junit-jupiter-api</artifactId>
       <scope>test</scope>
-    </dependency>
-    <!-- Installs the test environment baseline when the test JVM starts, so the configuration the
-         form parser builds reads the fabricated test values rather than the developer's profile or
-         the CI job's environment block. Its logging configuration also replaces the tool's own, which
-         writes under CEDAR_HOME. -->
-    <dependency>
-      <groupId>org.metadatacenter</groupId>
-      <artifactId>cedar-test-support-library</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.hamcrest</groupId>
-      <artifactId>hamcrest</artifactId>
     </dependency>
     <dependency>
       <groupId>org.jspecify</groupId>
@@ -131,18 +106,6 @@
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-surefire-plugin</artifactId>
-        <configuration>
-          <systemPropertyVariables>
-            <!-- The value-set load waits five seconds before its first status check and three between
-                 later ones, which the tests' stand-in resource server does not need. -->
-            <cedar.cadsr.valueSetsLoad.initialWaitMillis>0</cedar.cadsr.valueSetsLoad.initialWaitMillis>
-            <cedar.cadsr.valueSetsLoad.waitMillis>0</cedar.cadsr.valueSetsLoad.waitMillis>
-          </systemPropertyVariables>
-        </configuration>
-      </plugin>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>
         <configuration>
           <source>17</source>
@@ -159,13 +122,10 @@
               <goal>java</goal>
             </goals>
             <configuration>
-              <mainClass>org.metadatacenter.cadsr.ingestor.tools.cde.CadsrCategoriesAndCdesUpdaterTool</mainClass>
+              <mainClass>org.metadatacenter.cadsr.ingestor.tools.cde.CadsrCategoriesUpdaterTool</mainClass>
               <cleanupDaemonThreads>false</cleanupDaemonThreads>
             </configuration>
           </execution>
-          <!-- The direct importer publishes value domains as CEDAR value constraints and binds CDE fields to
-               them. It uses no OWL library and calls no terminology service. The legacy updater above stays
-               available, unchanged, until the direct path reaches parity. -->
           <execution>
             <id>cedar-cadsr-direct-import</id>
             <goals>
@@ -192,22 +152,6 @@
         <artifactId>jaxb2-maven-plugin</artifactId>
         <executions>
           <execution>
-            <id>xjc-cde</id>
-            <goals>
-              <goal>xjc</goal>
-            </goals>
-            <configuration>
-              <!-- Package with generated sources -->
-              <packageName>org.metadatacenter.cadsr.cde.schema</packageName>
-              <sources>
-                <source>src/main/resources/xsd/cde</source>
-              </sources>
-              <xjbSources>
-                <xjbSource>src/main/resources/xjb/bindings-cde.xjb</xjbSource>
-              </xjbSources>
-            </configuration>
-          </execution>
-          <execution>
             <id>xjc-category</id>
             <goals>
               <goal>xjc</goal>
@@ -220,11 +164,6 @@
               <xjbSources>
                 <xjbSource>src/main/resources/xjb/bindings-category.xjb</xjbSource>
               </xjbSources>
-              <!--
-                    Don't clear the output directory before generating the sources.
-                    Clearing the output directory removes the org.metadatacenter.cadsr.cde.schema schema from above.
-                -->
-              <clearOutputDir>false</clearOutputDir>
             </configuration>
           </execution>
           <execution>
@@ -240,10 +179,7 @@
               <xjbSources>
                 <xjbSource>src/main/resources/xjb/bindings-form.xjb</xjbSource>
               </xjbSources>
-              <!--
-                    Don't clear the output directory before generating the sources.
-                    Clearing the output directory removes the org.metadatacenter.cadsr.cde.schema schema from above.
-                -->
+              <!-- Preserve the category classes generated by the preceding execution. -->
               <clearOutputDir>false</clearOutputDir>
             </configuration>
           </execution>

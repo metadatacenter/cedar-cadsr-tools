@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.metadatacenter.cadsr.ingestor.form.FormUtil;
+import org.metadatacenter.cadsr.ingestor.util.Constants;
 import org.metadatacenter.cadsr.ingestor.util.StubCedar;
 
 import java.io.ByteArrayOutputStream;
@@ -27,7 +29,7 @@ class CadsrFormImportToolTest {
     try (StubCedar cedar = StubCedar.start()) {
       cedar.answer("GET", "/resource/search", 200, "{\"totalCount\": 0, \"resources\": []}");
       String[] args = {"-f", example("form2.xml")};
-      printed = captured(() -> CadsrFormImportTool.main(args));
+      printed = captured(args);
     }
 
     // The log shares standard output, so the template is the one line that is a JSON object.
@@ -41,12 +43,13 @@ class CadsrFormImportToolTest {
     return Path.of(CadsrFormImportToolTest.class.getResource("/xml/examples/forms/" + form).toURI()).toString();
   }
 
-  private static String captured(Runnable run) {
+  private static String captured(String[] args) throws Exception {
     PrintStream original = System.out;
     ByteArrayOutputStream buffer = new ByteArrayOutputStream();
     System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
     try {
-      run.run();
+      CadsrFormImportTool.run(args,
+          (form, id) -> FormUtil.getTemplateMapFromForm(form, id, Constants.CedarServer.LOCAL, "key"));
     } finally {
       System.setOut(original);
     }

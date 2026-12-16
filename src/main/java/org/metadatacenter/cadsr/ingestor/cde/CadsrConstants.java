@@ -1,7 +1,6 @@
 package org.metadatacenter.cadsr.ingestor.cde;
 
-import com.google.common.collect.Lists;
-
+import java.util.ArrayList;
 import java.util.List;
 
 public class CadsrConstants {
@@ -289,7 +288,7 @@ public class CadsrConstants {
   public static final String UMLBINARYV1 = "UMLBinaryv1.0";
 
   /* String */
-  public static final List<String> STRING_LIST = Lists.newArrayList(
+  public static final List<String> STRING_LIST = List.of(
       CHARACTER, JAVA_STRING, ALPHANUMERIC, ISO21090CD, ALPHA_DVG, CLOB, DATE_ALPHA_DVG,
       HL7EDV3, HL7PNV3, HL7STV3, HL7TELV3, ISO21090ADPARTV1, ISO21090ADV1, ISO21090ADXPALV1, ISO21090ADXPCNTV1,
       ISO21090ADXPCTYV1, ISO21090ADXPDALV1, ISO21090ADXPSTAV1, ISO21090ADXPV1, ISO21090ADXPZIPV1, ISO21090ANYV1,
@@ -298,10 +297,10 @@ public class CadsrConstants {
       JAVA_OBJECT, JAVA_COLLECTION, JAVA_MAP, NUMERIC_ALPHA_DVG, OBJECT, UMLCODEV1, UMLUIDV1,
       UMLXMLV1, VARCHAR, XSD_STRING, HL7CDV3, ISO21090IVLV1, JAVA_INTEGER_ARRAY, JAVA_STRING_ARRAY
   );
-  public static final List<String> STRING_MAX_LENGTH_1_LIST = Lists.newArrayList(JAVA_CHARACTER);
+  public static final List<String> STRING_MAX_LENGTH_1_LIST = List.of(JAVA_CHARACTER);
 
   // Datatypes added on July 2020. NCI suggested to temporarily map them directly to String
-  public static final List<String> ADDITIONAL_STRING_LIST = Lists.newArrayList(
+  public static final List<String> ADDITIONAL_STRING_LIST = List.of(
       BINARY_OBJECT, BRIDG_SET_V21, HL7ADV3, HL7ANYV3, HL7BAGADV3, HL7BAGTELV3, HL7BLV3, HL7DSETCDV3, HL7DSETCRV3,
       HL7DSETENV3, HL7DSETIDV3, HL7DSETOIDV3, HL7DSETONV3, HL7DSETSCV3, HL7DSETSTV3, HL7DSETTELURLV3, HL7EXPRPQV3,
       HL7IDV3, HL7IIV3, HL7INTNONNEGV3, HL7INTPOSV3, HL7IVLEXPRTSDATETIME, HL7IVLINTV3, HL7IVLPQV3,
@@ -336,42 +335,41 @@ public class CadsrConstants {
       XSD_TIME_THEN_XSD_TIMEPUBLIC_STATIC_FINAL_STRING_XXX);
 
   /* Numeric */
-  public static final List<String> NUMERIC_ANY_LIST = Lists.newArrayList();
-  public static final List<String> NUMERIC_INTEGER_LIST = Lists.newArrayList(
+  public static final List<String> NUMERIC_ANY_LIST = new ArrayList<>();
+  public static final List<String> NUMERIC_INTEGER_LIST = List.of(
       HL7INTV3, INTEGER, ISO21090TV1, JAVA_INTEGER, SAS_DATE, SAS_TIME);
-  public static final List<String> NUMERIC_POSITIVE_INTEGER_LIST = Lists.newArrayList(
+  public static final List<String> NUMERIC_POSITIVE_INTEGER_LIST = List.of(
       ISO21090INTNTNEGV1, ISO21090INTPOSV1, ISO21090INTV1);
-  public static final List<String> NUMERIC_BYTE_LIST = Lists.newArrayList(JAVA_BYTE);
-  public static final List<String> NUMERIC_OCTET_LIST = Lists.newArrayList(UMLOCTETV1);
-  public static final List<String> NUMERIC_SHORT_INTEGER_LIST = Lists.newArrayList(JAVA_SHORT);
-  public static final List<String> NUMERIC_LONG_INTEGER_LIST = Lists.newArrayList(JAVA_LONG);
-  public static final List<String> NUMERIC_FLOAT_LIST = Lists.newArrayList(
+  public static final List<String> NUMERIC_BYTE_LIST = List.of(JAVA_BYTE);
+  public static final List<String> NUMERIC_OCTET_LIST = List.of(UMLOCTETV1);
+  public static final List<String> NUMERIC_SHORT_INTEGER_LIST = List.of(JAVA_SHORT);
+  public static final List<String> NUMERIC_LONG_INTEGER_LIST = List.of(JAVA_LONG);
+  public static final List<String> NUMERIC_FLOAT_LIST = List.of(
       JAVA_FLOAT, HL7REALV3, ISO21090PQV1, ISO21090QTYV1, ISO21090REALV1, ISO21090RTOV1, ISO21090URGV1, NUMBER);
-  public static final List<String> NUMERIC_DOUBLE_LIST = Lists.newArrayList(JAVA_DOUBLE);
+  public static final List<String> NUMERIC_DOUBLE_LIST = List.of(JAVA_DOUBLE);
 
   /* Date */
-  public static final List<String> DATE_LIST = Lists.newArrayList(DATE, JAVA_DATE);
+  public static final List<String> DATE_LIST = List.of(DATE, JAVA_DATE);
 
   /* Time */
-  public static final List<String> TIME_LIST = Lists.newArrayList(HL7TSV3, ISO21090PQTIMEV1, ISO21090TSV1, TIME);
+  public static final List<String> TIME_LIST = List.of(HL7TSV3, ISO21090PQTIMEV1, ISO21090TSV1, TIME);
 
   /* Datetime */
-  public static final List<String> DATETIME_LIST = Lists.newArrayList(DATE_TIME, DATETIME, ISO21090TSDATFLV1,
+  public static final List<String> DATETIME_LIST = List.of(DATE_TIME, DATETIME, ISO21090TSDATFLV1,
       ISO21090TSDTTIV1, JAVA_TIMESTAMP, XSD_DATETIME);
 
-
   /* Boolean */
-  public static final List<String> BOOLEAN_LIST = Lists.newArrayList(BOOLEAN, JAVA_BOOLEAN, ISO21090BLV1, XSD_BOOLEAN);
+  public static final List<String> BOOLEAN_LIST = List.of(BOOLEAN, JAVA_BOOLEAN, ISO21090BLV1, XSD_BOOLEAN);
 
   /* URI */
-  public static final List<String> URI_LIST = Lists.newArrayList(UMLURIV1);
+  public static final List<String> URI_LIST = List.of(UMLURIV1);
 
   /* Groups */
-  public static final List<String> ALL_STRING_LIST = Lists.newArrayList();
-  public static final List<String> ALL_NUMERIC_LIST = Lists.newArrayList();
-  public static final List<String> ALL_TEMPORAL_LIST = Lists.newArrayList();
-  public static final List<String> ALL_BOOLEAN_LIST = Lists.newArrayList();
-  public static final List<String> ALL_URI_LIST = Lists.newArrayList();
+  public static final List<String> ALL_STRING_LIST = new ArrayList<>();
+  public static final List<String> ALL_NUMERIC_LIST = new ArrayList<>();
+  public static final List<String> ALL_TEMPORAL_LIST = new ArrayList<>();
+  public static final List<String> ALL_BOOLEAN_LIST = new ArrayList<>();
+  public static final List<String> ALL_URI_LIST = new ArrayList<>();
 
   // Populate groups
   static {
@@ -405,43 +403,27 @@ public class CadsrConstants {
 
   /* Temporal granularity according to caDSR display formats */
   // Date
-  public static final List<String> DATE_GRANULARITY_YEAR_FORMATS = Lists.newArrayList("YYYY");
-  public static final List<String> DATE_GRANULARITY_MONTH_FORMATS = Lists.newArrayList("MM/YYYY", "MMYYYY",
+  public static final List<String> DATE_GRANULARITY_YEAR_FORMATS = List.of("YYYY");
+  public static final List<String> DATE_GRANULARITY_MONTH_FORMATS = List.of("MM/YYYY", "MMYYYY",
       "YYYYMM", "mm/dd/yy", "mm/dd/yyyy");
-  public static final List<String> DATE_GRANULARITY_DAY_FORMATS = Lists.newArrayList("DD-MON-YYYY", "DY/MTH/YR",
+  public static final List<String> DATE_GRANULARITY_DAY_FORMATS = List.of("DD-MON-YYYY", "DY/MTH/YR",
       "MM/DD/YYYY", "MMDDYYYY", "MON/DD/YYYY", "YYYY-MM-DD");
   // Time
-  public static final List<String> TIME_GRANULARITY_HOUR_FORMATS = Lists.newArrayList("hh");
-  public static final List<String> TIME_GRANULARITY_MINUTE_FORMATS = Lists.newArrayList("TIME (HR(24):MN)",
+  public static final List<String> TIME_GRANULARITY_HOUR_FORMATS = List.of("hh");
+  public static final List<String> TIME_GRANULARITY_MINUTE_FORMATS = List.of("TIME (HR(24):MN)",
       "TIME_HH:MM", "TIME_MIN", "hh:mm", "hhmm");
-  public static final List<String> TIME_GRANULARITY_SECOND_FORMATS = Lists.newArrayList("hh:mm:rr", "hh:mm:ss",
+  public static final List<String> TIME_GRANULARITY_SECOND_FORMATS = List.of("hh:mm:rr", "hh:mm:ss",
       "hh:mm:ss:rr", "hhmmss");
-  public static final List<String> TIME_GRANULARITY_DECIMALSECOND_FORMATS = Lists.newArrayList();
+  public static final List<String> TIME_GRANULARITY_DECIMALSECOND_FORMATS = new ArrayList<>();
 
   // Date time
-  public static final List<String> DATETIME_GRANULARITY_HOUR_FORMATS = Lists.newArrayList();
-  public static final List<String> DATETIME_GRANULARITY_MINUTE_FORMATS = Lists.newArrayList();
-  public static final List<String> DATETIME_GRANULARITY_SECOND_FORMATS = Lists.newArrayList();
-  public static final List<String> DATETIME_GRANULARITY_DECIMALSECOND_FORMATS = Lists.newArrayList();
+  public static final List<String> DATETIME_GRANULARITY_HOUR_FORMATS = new ArrayList<>();
+  public static final List<String> DATETIME_GRANULARITY_MINUTE_FORMATS = new ArrayList<>();
+  public static final List<String> DATETIME_GRANULARITY_SECOND_FORMATS = new ArrayList<>();
+  public static final List<String> DATETIME_GRANULARITY_DECIMALSECOND_FORMATS = new ArrayList<>();
 
   /* Display time format according to caDSR display formats */
-  public static final List<String> INPUT_TIME_FORMAT_24H_FORMATS = Lists.newArrayList("TIME (HR(24):MN)");
-  public static final List<String> INPUT_TIME_FORMAT_AMPM_FORMATS = Lists.newArrayList();
+  public static final List<String> INPUT_TIME_FORMAT_24H_FORMATS = List.of("TIME (HR(24):MN)");
+  public static final List<String> INPUT_TIME_FORMAT_AMPM_FORMATS = new ArrayList<>();
 
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
