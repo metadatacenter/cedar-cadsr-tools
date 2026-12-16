@@ -27,6 +27,7 @@ import org.metadatacenter.cadsr.ingestor.util.Constants;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -287,7 +288,7 @@ public final class DirectImportTool {
 
   private static void usage(PrintStream stream) {
     HelpFormatter formatter = new HelpFormatter();
-    java.io.PrintWriter writer = new java.io.PrintWriter(stream);
+    java.io.PrintWriter writer = new java.io.PrintWriter(stream, false, StandardCharsets.UTF_8);
     formatter.printHelp(writer, 110, "cedar-cadsr-direct-import", null, options(), 2, 2, null, true);
     writer.flush();
   }
