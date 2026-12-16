@@ -2,6 +2,7 @@ package org.metadatacenter.cadsr.ingestor.direct.mapping;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.metadatacenter.cadsr.ingestor.direct.model.CodedEntry;
+import org.metadatacenter.cadsr.ingestor.direct.model.ConstraintKind;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
 
 import java.math.BigDecimal;
@@ -9,6 +10,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -19,8 +21,9 @@ import java.util.Set;
  * <p>Before rebinding, {@link #compare} tells whether the new rules would accept answers the field rejects today.
  * After binding, {@link #verifyProjection} checks that the server stored exactly the rules of the bound revision,
  * using the agreed projection: {@code datatype}, {@code unit} and {@code decimalPlaces} of a number appear as
- * {@code numberType}, {@code unitOfMeasure} and {@code decimalPlace}, and explicit coded entries appear as
- * {@code classes} identified by {@code uri}.
+ * {@code numberType}, {@code unitOfMeasure} and {@code decimalPlace}, explicit coded entries appear as
+ * {@code classes} identified by {@code uri}, and the {@code datatype} of a temporal definition appears as
+ * {@code temporalType}.
  */
 public final class RuleComparator {
 
@@ -56,11 +59,12 @@ public final class RuleComparator {
       case CODED -> compareCoded(current, mapping, details);
       case STRING -> compareString(current, mapping, details);
       case NUMERIC -> compareNumeric(current, mapping, details);
+      case TEMPORAL -> compareTemporal(current, mapping, details);
     };
   }
 
   private static Comparison compareCoded(JsonNode current, DomainMapping mapping, List<String> details) {
-    if (hasAny(current, "minLength", "maxLength", "regex", "numberType", "minValue", "maxValue")) {
+    if (hasAny(current, "minLength", "maxLength", "regex", "numberType", "minValue", "maxValue", "temporalType")) {
       details.add("The field holds literal rules today and would hold coded rules.");
       return new Comparison(Verdict.CHANGED, details);
     }
@@ -124,7 +128,7 @@ public final class RuleComparator {
   }
 
   private static Comparison compareString(JsonNode current, DomainMapping mapping, List<String> details) {
-    if (hasAny(current, "classes", "valueSets", "ontologies", "branches", "numberType", "literals")) {
+    if (hasAny(current, "classes", "valueSets", "ontologies", "branches", "numberType", "literals", "temporalType")) {
       details.add("The field holds a different rule family today.");
       return new Comparison(Verdict.CHANGED, details);
     }
@@ -139,7 +143,8 @@ public final class RuleComparator {
   }
 
   private static Comparison compareNumeric(JsonNode current, DomainMapping mapping, List<String> details) {
-    if (hasAny(current, "classes", "valueSets", "ontologies", "branches", "minLength", "maxLength", "literals")) {
+    if (hasAny(current, "classes", "valueSets", "ontologies", "branches", "minLength", "maxLength", "literals",
+        "temporalType")) {
       details.add("The field holds a different rule family today.");
       return new Comparison(Verdict.CHANGED, details);
     }
@@ -160,6 +165,33 @@ public final class RuleComparator {
       details.add("Unit " + currentUnit + " would become " + newUnit + ".");
     }
     return bounds.verdict();
+  }
+
+  /** The rule keys of every other family. A temporal field holds none of them. */
+  private static final String[] NON_TEMPORAL_RULE_KEYS = {"classes", "valueSets", "ontologies", "branches",
+      "literals", "minLength", "maxLength", "regex", "numberType", "minValue", "maxValue", "decimalPlace",
+      "unitOfMeasure"};
+
+  /**
+   * A temporal type admits exactly the values of its lexical space, so two equal types accept the same answers. A
+   * different temporal type changes the shape of stored answers, which the planner refuses before comparing.
+   */
+  private static Comparison compareTemporal(JsonNode current, DomainMapping mapping, List<String> details) {
+    if (hasAny(current, NON_TEMPORAL_RULE_KEYS)) {
+      details.add("The field holds a different rule family today.");
+      return new Comparison(Verdict.CHANGED, details);
+    }
+    String currentType = text(current, "temporalType");
+    String newType = text(mapping.rules(), "datatype");
+    if (currentType == null) {
+      details.add("The field states no temporal type today and would accept only " + newType + ".");
+      return new Comparison(Verdict.NARROWED, details);
+    }
+    if (!currentType.equals(newType)) {
+      details.add("Temporal type " + currentType + " would become " + newType + ".");
+      return new Comparison(Verdict.CHANGED, details);
+    }
+    return new Comparison(Verdict.SAME, details);
   }
 
   /** Accumulates whether each bound became looser or tighter. */
@@ -270,7 +302,23 @@ public final class RuleComparator {
               + text(mapping.rules(), "unit") + ".");
         }
       }
+      case TEMPORAL -> {
+        // The exact projected type, compared case-sensitively, and no rule of another family beside it.
+        if (!Objects.equals(text(stored, "temporalType"), text(mapping.rules(), "datatype"))) {
+          problems.add("temporalType is " + text(stored, "temporalType") + ", expected "
+              + text(mapping.rules(), "datatype") + ".");
+        }
+        for (String other : NON_TEMPORAL_RULE_KEYS) {
+          if (hasAny(stored, other)) {
+            problems.add("The field also stores " + other + ".");
+          }
+        }
+      }
       default -> problems.add("Unknown definition kind.");
+    }
+    if (mapping.kind() != ConstraintKind.TEMPORAL && stored.hasNonNull("temporalType")) {
+      problems.add("The field stores temporalType " + text(stored, "temporalType") + ", which a "
+          + mapping.kind().name().toLowerCase(Locale.ROOT) + " definition does not project.");
     }
     return problems;
   }

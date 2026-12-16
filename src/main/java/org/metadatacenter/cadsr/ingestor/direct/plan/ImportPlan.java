@@ -102,6 +102,10 @@ public final class ImportPlan {
       n.put("recovered", recovered);
       n.put("ruleDigest", mapping == null ? null : mapping.ruleDigest());
       n.set("rules", mapping == null || mapping.rules() == null ? null : mapping.rules().deepCopy());
+      if (mapping != null && mapping.source() != null) {
+        // Only temporal definitions report source details here; other kinds keep their earlier plan shape.
+        n.set("source", mapping.source().deepCopy());
+      }
       n.put("state", state.name());
       n.put("targetId", targetId);
       n.put("targetVersion", targetVersion);
@@ -119,6 +123,11 @@ public final class ImportPlan {
     public DomainKey domainKey;
     public FieldAction action;
     public String fieldType;
+    /**
+     * The field-local {@code _ui} keys a temporal field receives when the importer creates it, or null. An existing
+     * field keeps its own presentation.
+     */
+    public ObjectNode fieldUi;
     public String name;
     public String description;
     public String preferredQuestion;
@@ -160,6 +169,9 @@ public final class ImportPlan {
       n.put("existingStatus", existingStatus);
       n.put("existingVersion", existingVersion);
       n.put("fieldType", fieldType);
+      if (fieldUi != null) {
+        n.set("fieldUi", fieldUi.deepCopy());
+      }
       n.put("name", name);
       n.put("preferredQuestion", preferredQuestion);
       n.put("publishVersion", publishVersion);

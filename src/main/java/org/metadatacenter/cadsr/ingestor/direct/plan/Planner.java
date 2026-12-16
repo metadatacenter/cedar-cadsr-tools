@@ -9,7 +9,9 @@ import org.metadatacenter.cadsr.ingestor.direct.mapping.Canonical;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.DomainMapper;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.ImportOptions;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.RuleComparator;
+import org.metadatacenter.cadsr.ingestor.direct.mapping.TemporalFields;
 import org.metadatacenter.cadsr.ingestor.direct.model.CodedEntry;
+import org.metadatacenter.cadsr.ingestor.direct.model.ConstraintKind;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainKey;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
 import org.metadatacenter.cadsr.ingestor.direct.model.Finding;
@@ -413,6 +415,9 @@ public final class Planner {
     }
     DomainMapping mapping = domain.mapping;
     plan.fieldType = mapping.kind().fieldType();
+    if (mapping.fieldUi() != null) {
+      plan.fieldUi = mapping.fieldUi().deepCopy();
+    }
 
     boolean createdByImporter = head == null
         || (recorded.isPresent() && recorded.get().predecessorId() == null
@@ -442,6 +447,23 @@ public final class Planner {
       return refuse(plan, head, "existing-field-shape-incompatible", "Field " + head.id()
           + " stores answers without " + mapping.kind().instanceKey() + ". Rebinding it as a "
           + mapping.kind().fieldType() + " would change the shape of recorded answers.", findings);
+    }
+    String familyProblem = familyProblem(head, mapping);
+    if (familyProblem != null) {
+      return refuse(plan, head, "existing-field-shape-incompatible", familyProblem, findings);
+    }
+    if (mapping.kind() == ConstraintKind.TEMPORAL) {
+      String presentationProblem = temporalPresentationProblem(head, mapping);
+      if (presentationProblem != null) {
+        return refuse(plan, head, "existing-field-presentation-incompatible", presentationProblem, findings);
+      }
+      String granularity = head.body().path(TemporalFields.UI).path(TemporalFields.UI_GRANULARITY).asText(null);
+      String planned = mapping.fieldUi().path(TemporalFields.UI_GRANULARITY).asText(null);
+      if (granularity != null && !granularity.equals(planned)) {
+        findings.add(Finding.info("temporal-presentation-kept", subject, "Field " + head.id() + " shows granularity "
+            + granularity + ". The source display format suggests " + planned + ". Presentation is local to the "
+            + "field and is kept."));
+      }
     }
     boolean exactBinding = domain.action == DomainAction.REUSE
         && Objects.equals(head.boundId(), domain.targetId) && Objects.equals(head.boundVersion(), domain.targetVersion);
@@ -488,6 +510,45 @@ public final class Planner {
       plan.publishVersion = draftPublishVersion(head, fieldVersion);
     }
     return plan;
+  }
+
+  /**
+   * Why an existing field belongs to a different field family than the definition, or null. Temporal and literal
+   * fields both store {@code @value}, so the input type and temporal type decide. A field without temporal traits is
+   * never rebound as a temporal field, and a temporal field is never rebound to another family or to another
+   * temporal type, because its recorded answers carry that type.
+   */
+  static String familyProblem(FieldRecord head, DomainMapping mapping) {
+    JsonNode body = head.body();
+    if (mapping.kind() != ConstraintKind.TEMPORAL) {
+      if (TemporalFields.hasTemporalTrait(body)) {
+        return "Field " + head.id() + " stores temporal answers. Rebinding it as a " + mapping.kind().fieldType()
+            + " would change the shape of recorded answers.";
+      }
+      return null;
+    }
+    if (!TemporalFields.isTemporalField(body)) {
+      return "Field " + head.id() + " is not a temporal field. Rebinding it as a temporal-field would change the "
+          + "shape of recorded answers.";
+    }
+    String current = body.path("_valueConstraints").path(TemporalFields.TEMPORAL_TYPE).asText(null);
+    String planned = mapping.rules().path("datatype").asText();
+    if (current != null && !current.equals(planned)) {
+      return "Field " + head.id() + " stores " + current + " answers. Rebinding it to " + planned
+          + " would change the type of recorded answers.";
+    }
+    return null;
+  }
+
+  /** Why the existing presentation of a temporal field cannot show the planned temporal type, or null. */
+  private static String temporalPresentationProblem(FieldRecord head, DomainMapping mapping) {
+    String planned = mapping.rules().path("datatype").asText();
+    String granularity = head.body().path(TemporalFields.UI).path(TemporalFields.UI_GRANULARITY).asText(null);
+    if (granularity != null && !TemporalFields.allowsGranularity(planned, granularity)) {
+      return "Field " + head.id() + " shows granularity " + granularity + ", which a " + planned
+          + " field cannot show. The presentation is not coerced.";
+    }
+    return null;
   }
 
   private static String draftPublishVersion(FieldRecord head, String fieldVersion) {

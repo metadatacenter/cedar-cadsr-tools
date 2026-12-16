@@ -106,6 +106,32 @@ class PlannerTest {
   }
 
   @Test
+  void aTemporalPlanReportsSourceDetailsAndPlannedPresentationSeparatelyFromTheRules() {
+    String day = Synthetic.export(Synthetic.cde("7700011", "1")
+        .domain(Synthetic.nonEnumerated("8700011", "1", "DATE").displayFormat("YYYY-MM-DD")).xml());
+    String year = Synthetic.export(Synthetic.cde("7700011", "1")
+        .domain(Synthetic.nonEnumerated("8700011", "1", "DATE").displayFormat("YYYY")).xml());
+    ImportPlan dayPlan = plan(day);
+    ImportPlan yearPlan = plan(year);
+    ImportPlan.DomainPlan domain = dayPlan.domain(new DomainKey("8700011", "1"));
+    assertEquals(ImportPlan.DomainAction.CREATE, domain.action);
+    assertEquals(FieldAction.CREATE_BOUND, field(dayPlan, "7700011").action);
+    assertEquals("temporal-field", field(dayPlan, "7700011").fieldType);
+    assertEquals("YYYY-MM-DD", dayPlan.toJson().at("/domains/0/source/displayFormat").asText());
+    assertEquals("DATE", dayPlan.toJson().at("/domains/0/source/datatype").asText());
+    assertEquals("year", yearPlan.toJson().at("/fields/0/fieldUi/temporalGranularity").asText());
+    assertEquals(domain.mapping.ruleDigest(), yearPlan.domain(new DomainKey("8700011", "1")).mapping.ruleDigest());
+    assertNotEquals(dayPlan.digest(), yearPlan.digest(), "The planned presentation is part of the reviewed plan");
+  }
+
+  @Test
+  void anOrdinaryPlanKeepsItsEarlierShape() {
+    ImportPlan plan = plan(Synthetic.export(a()));
+    assertFalse(plan.toJson().at("/domains/0").has("source"));
+    assertFalse(plan.toJson().at("/fields/0").has("fieldUi"));
+  }
+
+  @Test
   void statisticsDescribeSharingAndListSizes() {
     ImportPlan plan = plan(Synthetic.export(a(), b()));
     assertEquals(1, plan.statistics.path("sharedDomains").asInt());

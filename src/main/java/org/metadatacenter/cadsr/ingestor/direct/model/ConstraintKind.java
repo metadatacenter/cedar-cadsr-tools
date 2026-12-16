@@ -1,5 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct.model;
 
+import java.util.Set;
+
 /**
  * The value-constraint families this importer can publish, with the CEDAR field type that binds to each.
  */
@@ -9,7 +11,15 @@ public enum ConstraintKind {
   /** Length rules on a string, published with datatype {@code xsd:string}. */
   STRING("xsd:string", "text-field", "@value"),
   /** Numeric type, bounds, precision and unit. The datatype is one of the existing numeric datatypes. */
-  NUMERIC(null, "numeric-field", "@value");
+  NUMERIC(null, "numeric-field", "@value"),
+  /**
+   * A date, a time or a date and time. The definition holds exactly one rule, its datatype, which is one of
+   * {@link #TEMPORAL_DATATYPES}. Granularity, clock and time zone are presentation and stay with the field.
+   */
+  TEMPORAL(null, "temporal-field", "@value");
+
+  /** The datatypes of a temporal definition, spelled exactly as CEDAR spells them. */
+  public static final Set<String> TEMPORAL_DATATYPES = Set.of("xsd:date", "xsd:time", "xsd:dateTime");
 
   private final String fixedDatatype;
   private final String fieldType;
@@ -21,7 +31,7 @@ public enum ConstraintKind {
     this.instanceKey = instanceKey;
   }
 
-  /** The datatype of every definition of this kind, or null when it varies, as for numbers. */
+  /** The datatype of every definition of this kind, or null when it varies, as for numbers and temporal values. */
   public String fixedDatatype() {
     return fixedDatatype;
   }

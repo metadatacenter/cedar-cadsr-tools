@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CatalogExampleTest {
   @Test void plansTheCheckedInCdeExportWithoutTurningDraftsIntoFields() throws Exception {
@@ -37,19 +38,28 @@ class CatalogExampleTest {
     var plan = planner.plan(source, Inventory.load(client, ApplierTest.CONSTRAINTS, ApplierTest.FIELDS, ledger), ledger);
     assertEquals(29, plan.fields.size());
     assertEquals(25, plan.domains.size());
-    assertEquals(19, plan.statistics.at("/fieldActions/CREATE_BOUND").asInt());
-    assertEquals(5, plan.statistics.at("/findingsByCode/ERROR domain-not-published:temporal-binding-unsupported").asInt());
+    assertEquals(23, plan.statistics.at("/fieldActions/CREATE_BOUND").asInt());
+    // DATE, TIME, DATE/TIME and DATETIME bind. A java.util.Date domain is ambiguous and stays unconverted.
+    assertEquals(5, plan.statistics.at("/domainKinds/TEMPORAL").asInt());
+    assertTrue(plan.statistics.at("/findingsByCode/ERROR domain-not-published:temporal-binding-unsupported")
+        .isMissingNode());
+    assertEquals(1, plan.statistics.at("/findingsByCode/ERROR domain-not-published:temporal-datatype-ambiguous").asInt());
+    assertEquals("temporal-field", plan.field("2001826", "3").fieldType);
     assertEquals(2, plan.statistics.at("/findingsByCode/ERROR domain-not-published:boolean-binding-unsupported").asInt());
     assertEquals(3, plan.statistics.at("/findingsByCode/ERROR unsupported-workflow-status").asInt());
 
     var result = ApplierTest.apply(client, ledger, plan);
     assertEquals(0, result.failures(), result.report().toPrettyString());
-    assertEquals(17, client.constraintCount());
-    assertEquals(19, client.fieldCount());
+    assertEquals(22, client.constraintCount());
+    assertEquals(23, client.fieldCount());
     // A domain is independent of the workflow status of the CDE that supplied it.
     var used = new HashSet<String>();
     client.fields().values().forEach(f -> used.add(f.at("/_valueConstraintRef/id").asText()));
-    assertEquals(16, used.size());
+    assertEquals(20, used.size());
+    var time = ApplierTest.fieldFor(client, "3631725", "1.0.0");
+    assertEquals("xsd:time", time.at("/_valueConstraints/temporalType").asText());
+    assertEquals("minute", time.at("/_ui/temporalGranularity").asText());
+    assertEquals("24h", time.at("/_ui/inputTimeFormat").asText());
     assertEquals("unsupported-workflow-status", plan.field("2626966", "1").reasonCode);
 
     var crosswalk = plan.crosswalk().path("domains");
@@ -69,7 +79,7 @@ class CatalogExampleTest {
     assertEquals(27, answers);
     var repeat = planner.plan(source, Inventory.load(client, ApplierTest.CONSTRAINTS, ApplierTest.FIELDS, ledger), ledger);
     assertEquals(0, repeat.pendingWrites());
-    assertEquals(19, repeat.statistics.at("/fieldActions/ALREADY_BOUND").asInt());
-    assertEquals(10, repeat.statistics.at("/fieldActions/UNCONVERTED").asInt());
+    assertEquals(23, repeat.statistics.at("/fieldActions/ALREADY_BOUND").asInt());
+    assertEquals(6, repeat.statistics.at("/fieldActions/UNCONVERTED").asInt());
   }
 }

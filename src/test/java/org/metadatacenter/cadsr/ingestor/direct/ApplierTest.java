@@ -8,6 +8,7 @@ import org.metadatacenter.cadsr.ingestor.direct.apply.Applier;
 import org.metadatacenter.cadsr.ingestor.direct.apply.Reconciler;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.ImportOptions;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainKey;
+import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
 import org.metadatacenter.cadsr.ingestor.direct.plan.ImportPlan;
 import org.metadatacenter.cadsr.ingestor.direct.plan.ImportPlan.DomainAction;
 import org.metadatacenter.cadsr.ingestor.direct.plan.ImportPlan.FieldAction;
@@ -312,15 +313,15 @@ class ApplierTest {
   void anUnsupportedDomainRetainsTheExistingFieldAndCreatesNothing() throws Exception {
     FakeCedar cedar = cedar();
     String legacyId = cedar.seedLegacyField(FIELDS, "7500101", "1.0.0", "bibo:published",
-        F.objectNode().put("temporalType", "xsd:date"), "@value");
+        F.objectNode().put("temporalType", "xsd:date"), "@value", temporalUi("day"));
     ObjectNode before = cedar.field(legacyId).deepCopy();
     String xml = Synthetic.export(Synthetic.cde("7500101", "1")
-        .domain(Synthetic.nonEnumerated("8500101", "1", "DATE")).xml());
+        .domain(Synthetic.nonEnumerated("8500101", "1", "java.util.Date")).xml());
     Ledger ledger = Ledger.inMemory();
     ImportPlan plan = plan(cedar, ledger, xml);
     FieldPlan fieldPlan = field(plan, "7500101", "1");
     assertEquals(FieldAction.RETAIN, fieldPlan.action);
-    assertEquals("domain-not-published:temporal-binding-unsupported", fieldPlan.reasonCode);
+    assertEquals("domain-not-published:temporal-datatype-ambiguous", fieldPlan.reasonCode);
     apply(cedar, ledger, plan);
     assertEquals(0, cedar.constraintCount());
     assertEquals(before, cedar.field(legacyId));
@@ -347,6 +348,240 @@ class ApplierTest {
     assertEquals("1.7.0", bound.path("schema:schemaVersion").asText());
     assertEquals(1, cedar.fieldCount(), "Binding a draft in place creates no successor");
     assertEquals(0, plan(cedar, ledger, xml).pendingWrites());
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Temporal
+
+  static ObjectNode temporalUi(String granularity) {
+    return F.objectNode().put("inputType", "temporal").put("temporalGranularity", granularity);
+  }
+
+  @Test
+  void eachTemporalTypeIsPublishedAndBoundWithItsFieldLocalPresentation() throws Exception {
+    FakeCedar cedar = cedar();
+    Ledger ledger = Ledger.inMemory();
+    String xml = Synthetic.export(
+        Synthetic.cde("7600001", "1").name("Date of diagnosis")
+            .domain(Synthetic.nonEnumerated("8600201", "1", "DATE").displayFormat("MM/DD/YYYY").lengths(null, "8"))
+            .xml(),
+        Synthetic.cde("7600002", "1").name("Time of dose")
+            .domain(Synthetic.nonEnumerated("8600202", "1", "TIME").displayFormat("TIME (HR(24):MN)")).xml(),
+        Synthetic.cde("7600003", "1").name("Specimen collection date and time")
+            .domain(Synthetic.nonEnumerated("8600203", "1", "DATETIME")).xml());
+    ImportPlan plan = plan(cedar, ledger, xml);
+    assertEquals(3, plan.statistics.at("/domainKinds/TEMPORAL").asInt());
+    assertEquals("temporal-field", field(plan, "7600001", "1").fieldType);
+    assertEquals("MM/DD/YYYY", plan.toJson().at("/domains/0/source/displayFormat").asText(),
+        "The source format stays in the plan");
+    assertEquals("day", plan.toJson().at("/fields/0/fieldUi/temporalGranularity").asText());
+
+    Applier.Result result = apply(cedar, ledger, plan);
+    assertEquals(0, result.failures(), result.report().toPrettyString());
+    String[][] cases = {{"7600001", "xsd:date", "day", null}, {"7600002", "xsd:time", "minute", "24h"},
+        {"7600003", "xsd:dateTime", "second", "24h"}};
+    for (String[] c : cases) {
+      ObjectNode bound = fieldFor(cedar, c[0], "1.0.0");
+      ObjectNode definition = cedar.constraint(bound.at("/_valueConstraintRef/id").asText());
+      assertEquals(F.objectNode().put("datatype", c[1]), definition.get("_valueConstraints"),
+          "The standalone definition holds exactly its datatype");
+      assertEquals("1.0.0", bound.at("/_valueConstraintRef/version").asText());
+      assertEquals(c[1], bound.at("/_valueConstraints/temporalType").asText(), "Projected as the ordinary type");
+      assertFalse(bound.path("_valueConstraints").has("datatype"));
+      assertFalse(bound.at("/_valueConstraints/requiredValue").asBoolean(true), "Local flags survive");
+      assertEquals("temporal", bound.at("/_ui/inputType").asText());
+      assertEquals(c[2], bound.at("/_ui/temporalGranularity").asText());
+      if (c[3] == null) {
+        assertFalse(bound.path("_ui").has("inputTimeFormat"));
+        assertFalse(bound.path("_ui").has("timezoneEnabled"));
+      } else {
+        assertEquals(c[3], bound.at("/_ui/inputTimeFormat").asText());
+        assertFalse(bound.at("/_ui/timezoneEnabled").asBoolean(true));
+      }
+      assertEquals("1.7.0", bound.path("schema:schemaVersion").asText());
+      assertEquals("bibo:published", bound.path("bibo:status").asText());
+    }
+
+    long writes = cedar.writes();
+    ImportPlan replay = plan(cedar, ledger, xml);
+    assertEquals(0, replay.pendingWrites(), replay.toJson().toPrettyString());
+    replay.fields.forEach(f -> assertEquals(FieldAction.ALREADY_BOUND, f.action));
+    assertEquals(0, apply(cedar, ledger, replay).writes());
+    assertEquals(writes, cedar.writes());
+    assertTrue(Reconciler.reconcile(replay, Inventory.load(cedar, CONSTRAINTS, FIELDS, ledger), ledger)
+        .path("reconciled").asBoolean());
+  }
+
+  @Test
+  void twoTemporalQuestionsShareOneDefinitionAndKeepTheirOwnWording() throws Exception {
+    FakeCedar cedar = cedar();
+    Ledger ledger = Ledger.inMemory();
+    Synthetic.Domain visit = Synthetic.nonEnumerated("8600211", "1", "DATE").name("Visit date");
+    String xml = Synthetic.export(
+        Synthetic.cde("7600011", "1").name("Date of enrollment visit").question("When was the visit?")
+            .domain(visit).xml(),
+        Synthetic.cde("7600012", "1").name("Date of follow-up visit").question("When was the follow-up?")
+            .domain(visit).xml());
+    assertEquals(0, apply(cedar, ledger, plan(cedar, ledger, xml)).failures());
+    assertEquals(1, cedar.constraintCount());
+    ObjectNode a = fieldFor(cedar, "7600011", "1.0.0");
+    ObjectNode b = fieldFor(cedar, "7600012", "1.0.0");
+    assertEquals(a.get("_valueConstraintRef"), b.get("_valueConstraintRef"));
+    assertEquals("When was the visit?", a.path("skos:prefLabel").asText());
+    assertEquals("When was the follow-up?", b.path("skos:prefLabel").asText());
+  }
+
+  @Test
+  void aPublishedLegacyTemporalFieldGainsABoundSuccessorAndKeepsItsLocalSettings() throws Exception {
+    FakeCedar cedar = cedar();
+    ObjectNode legacyRules = F.objectNode().put("requiredValue", true).put("temporalType", "xsd:time");
+    legacyRules.putObject("defaultValue").put("@value", "08:00:00").put("@type", "xsd:time");
+    ObjectNode ui = temporalUi("second").put("inputTimeFormat", "12h").put("timezoneEnabled", true);
+    String legacyId = cedar.seedLegacyField(FIELDS, "7600021", "1.0.0", "bibo:published", legacyRules, "@value", ui);
+    ObjectNode before = cedar.field(legacyId).deepCopy();
+    String xml = Synthetic.export(Synthetic.cde("7600021", "1")
+        .domain(Synthetic.nonEnumerated("8600221", "1", "TIME").displayFormat("hh:mm")).xml());
+    Ledger ledger = Ledger.inMemory();
+
+    ImportPlan plan = plan(cedar, ledger, xml);
+    FieldPlan fieldPlan = field(plan, "7600021", "1");
+    assertEquals(FieldAction.SUCCESSOR_AND_BIND, fieldPlan.action, plan.toJson().toPrettyString());
+    assertEquals("SAME", fieldPlan.comparison);
+    assertTrue(plan.findings.stream().anyMatch(f -> f.code().equals("temporal-presentation-kept")));
+    assertEquals(0, apply(cedar, ledger, plan).failures());
+
+    assertEquals(before, cedar.field(legacyId), "The published legacy revision is untouched");
+    ObjectNode successor = fieldFor(cedar, "7600021", "1.0.1");
+    assertEquals("xsd:time", successor.at("/_valueConstraints/temporalType").asText());
+    assertTrue(successor.at("/_valueConstraints/requiredValue").asBoolean());
+    assertEquals("08:00:00", successor.at("/_valueConstraints/defaultValue/@value").asText(), "The default stays");
+    assertEquals(ui, successor.get("_ui"), "Presentation stays local; the display format does not override it");
+    assertEquals(0, plan(cedar, ledger, xml).pendingWrites());
+  }
+
+  @Test
+  void aDraftLegacyTemporalFieldIsBoundInPlace() throws Exception {
+    FakeCedar cedar = cedar();
+    String draftId = cedar.seedLegacyField(FIELDS, "7600031", "1.0.0", "bibo:draft",
+        F.objectNode().put("requiredValue", false).put("temporalType", "xsd:dateTime"), "@value",
+        temporalUi("minute").put("inputTimeFormat", "24h").put("timezoneEnabled", false));
+    String xml = Synthetic.export(Synthetic.cde("7600031", "1")
+        .domain(Synthetic.nonEnumerated("8600231", "1", "DATE/TIME")).xml());
+    Ledger ledger = Ledger.inMemory();
+    ImportPlan plan = plan(cedar, ledger, xml);
+    assertEquals(FieldAction.UPDATE_DRAFT, field(plan, "7600031", "1").action);
+    assertEquals(0, apply(cedar, ledger, plan).failures());
+    ObjectNode bound = cedar.field(draftId);
+    assertEquals("xsd:dateTime", bound.at("/_valueConstraints/temporalType").asText());
+    assertEquals("minute", bound.at("/_ui/temporalGranularity").asText());
+    assertNotNull(bound.at("/_valueConstraintRef/id").asText(null));
+    assertEquals(1, cedar.fieldCount());
+  }
+
+  @Test
+  void incompatibleExistingFieldsAreRetainedEvenWhenWideningIsAllowed() throws Exception {
+    FakeCedar cedar = cedar();
+    // A text field, a field of another temporal type, a temporal field whose granularity a date cannot show, a
+    // field with no temporal traits at all, and a temporal field for a string domain.
+    String text = cedar.seedLegacyField(FIELDS, "7600041", "1.0.0", "bibo:published",
+        F.objectNode().put("maxLength", 10), "@value", F.objectNode().put("inputType", "textfield"));
+    String dateTime = cedar.seedLegacyField(FIELDS, "7600042", "1.0.0", "bibo:published",
+        F.objectNode().put("temporalType", "xsd:dateTime"), "@value", temporalUi("second"));
+    String minute = cedar.seedLegacyField(FIELDS, "7600043", "1.0.0", "bibo:published",
+        F.objectNode().put("temporalType", "xsd:date"), "@value", temporalUi("minute"));
+    String bare = cedar.seedLegacyField(FIELDS, "7600044", "1.0.0", "bibo:published",
+        F.objectNode().put("requiredValue", false), "@value");
+    String temporalForText = cedar.seedLegacyField(FIELDS, "7600045", "1.0.0", "bibo:published",
+        F.objectNode().put("temporalType", "xsd:date"), "@value", temporalUi("day"));
+    Synthetic.Domain date = Synthetic.nonEnumerated("8600241", "1", "DATE");
+    String xml = Synthetic.export(
+        Synthetic.cde("7600041", "1").domain(date).xml(),
+        Synthetic.cde("7600042", "1").domain(date).xml(),
+        Synthetic.cde("7600043", "1").domain(date).xml(),
+        Synthetic.cde("7600044", "1").domain(date).xml(),
+        Synthetic.cde("7600045", "1").domain(Synthetic.nonEnumerated("8600242", "1", "CHARACTER")).xml());
+    Ledger ledger = Ledger.inMemory();
+    ImportPlan plan = plan(cedar, ledger, xml, ImportOptions.defaults().withAllowWidening(true));
+    assertEquals("existing-field-shape-incompatible", field(plan, "7600041", "1").reasonCode);
+    assertEquals("existing-field-shape-incompatible", field(plan, "7600042", "1").reasonCode);
+    assertEquals("existing-field-presentation-incompatible", field(plan, "7600043", "1").reasonCode);
+    assertEquals("existing-field-shape-incompatible", field(plan, "7600044", "1").reasonCode);
+    assertEquals("existing-field-shape-incompatible", field(plan, "7600045", "1").reasonCode);
+    plan.fields.forEach(f -> assertEquals(FieldAction.RETAIN, f.action));
+    int fields = cedar.fieldCount();
+    assertEquals(0, apply(cedar, ledger, plan).failures());
+    assertEquals(fields, cedar.fieldCount(), "No successor is created for a retained field");
+    for (String id : List.of(text, dateTime, minute, bare, temporalForText)) {
+      assertFalse(cedar.field(id).has("_valueConstraintRef"));
+    }
+  }
+
+  @Test
+  void bindingStripsInlineTemporalRulesAndKeepsPresentationAndDefault() {
+    ObjectNode legacy = F.objectNode();
+    legacy.put("schema:schemaVersion", "1.6.0");
+    legacy.set("_ui", temporalUi("day"));
+    ObjectNode rules = legacy.putObject("_valueConstraints").put("requiredValue", true)
+        .put("temporalType", "xsd:date").put("datatype", "xsd:date");
+    rules.putObject("defaultValue").put("@value", "2020-01-01");
+    ObjectNode bound = Applier.bind(legacy, "https://repo.example.org/value-constraints/1", "1.0.0");
+    assertFalse(bound.path("_valueConstraints").has("temporalType"), "No inline rule beside the reference");
+    assertFalse(bound.path("_valueConstraints").has("datatype"));
+    assertTrue(bound.at("/_valueConstraints/requiredValue").asBoolean());
+    assertEquals("2020-01-01", bound.at("/_valueConstraints/defaultValue/@value").asText());
+    assertEquals(temporalUi("day"), bound.get("_ui"));
+    assertEquals("1.7.0", bound.path("schema:schemaVersion").asText());
+  }
+
+  @Test
+  void theBindingProofRejectsAnotherFieldFamilyAndAPresentationTheTypeCannotShow() {
+    DomainMapping date = DomainMapperTest.map(Synthetic.nonEnumerated("8600251", "1", "DATE"));
+    ObjectNode temporal = F.objectNode();
+    temporal.set("_ui", temporalUi("day"));
+    assertTrue(Applier.familyProblems(temporal, date).isEmpty());
+    ObjectNode text = F.objectNode();
+    text.putObject("_ui").put("inputType", "textfield");
+    assertEquals(1, Applier.familyProblems(text, date).size());
+    temporal.set("_ui", temporalUi("hour"));
+    assertEquals(1, Applier.familyProblems(temporal, date).size());
+    DomainMapping string = DomainMapperTest.map(Synthetic.nonEnumerated("8600252", "1", "CHARACTER"));
+    assertEquals(1, Applier.familyProblems(temporal, string).size());
+    assertTrue(Applier.familyProblems(text, string).isEmpty());
+  }
+
+  @Test
+  void theServerContractRefusesMixedRulesWrongFamiliesAndExtraTemporalRules() throws Exception {
+    FakeCedar cedar = cedar();
+    String id = cedar.createValueConstraint(CONSTRAINTS,
+        "type: \"value-constraint\"\nname: \"D\"\ndescription: \"D\"\ndatatype: \"xsd:date\"\n").id();
+    cedar.publishValueConstraint(id, "1.0.0", cedar.getValueConstraint(id).etag());
+    String reference = "constraint:\n  id: \"" + id + "\"\n  version: \"1.0.0\"\n";
+    assertRefused(() -> cedar.createField(FIELDS, "type: \"temporal-field\"\nname: \"F\"\n" + reference));
+    assertEquals("xsd:date", cedar.createField(FIELDS, "type: \"temporal-field\"\nname: \"F\"\ngranularity: \"day\"\n" + reference)
+        .body().at("/_valueConstraints/temporalType").asText());
+    assertRefused(() -> cedar.createField(FIELDS,
+        "type: \"temporal-field\"\nname: \"F\"\ngranularity: \"day\"\ndatatype: \"xsd:date\"\n" + reference));
+    assertRefused(() -> cedar.createField(FIELDS, "type: \"text-field\"\nname: \"F\"\n" + reference));
+    assertRefused(() -> cedar.createValueConstraint(CONSTRAINTS,
+        "type: \"value-constraint\"\nname: \"D\"\ndatatype: \"xsd:date\"\nminLength: 1\n"));
+    assertRefused(() -> cedar.createValueConstraint(CONSTRAINTS,
+        "type: \"value-constraint\"\nname: \"D\"\ndatatype: \"xsd:Date\"\n"));
+  }
+
+  private interface Call {
+    void run() throws Exception;
+  }
+
+  private static void assertRefused(Call call) {
+    try {
+      call.run();
+    } catch (org.metadatacenter.cadsr.ingestor.direct.cedar.CedarCallException e) {
+      assertEquals(400, e.status());
+      return;
+    } catch (Exception e) {
+      throw new AssertionError(e);
+    }
+    throw new AssertionError("The call was accepted");
   }
 
   @Test

@@ -24,6 +24,14 @@ final class FakeCedar implements CedarClient {
 
   private static final JsonNodeFactory F = JsonNodeFactory.instance;
   static final String BASE = "https://repo.example.org/";
+  static final Set<String> TEMPORAL = Set.of("xsd:date", "xsd:time", "xsd:dateTime");
+  private static final Set<String> DATATYPES = Set.of("iri", "xsd:string", "xsd:decimal", "xsd:int", "xsd:long",
+      "xsd:short", "xsd:byte", "xsd:float", "xsd:double", "xsd:date", "xsd:time", "xsd:dateTime");
+  /** Inline rule keys that a bound field's YAML must not repeat beside its reference. */
+  private static final Set<String> INLINE_RULE_KEYS = Set.of("datatype", "minLength", "maxLength", "regex",
+      "minValue", "maxValue", "decimalPlaces", "unit", "values", "exclude", "actions", "temporalType");
+  private static final Map<String, String> INPUT_TYPES = Map.of("temporal-field", "temporal",
+      "text-field", "textfield", "numeric-field", "numeric", "controlled-term-field", "textfield");
 
   private final Map<String, ObjectNode> constraints = new LinkedHashMap<>();
   private final Map<String, ObjectNode> fields = new LinkedHashMap<>();
@@ -107,6 +115,14 @@ final class FakeCedar implements CedarClient {
     return id;
   }
 
+  /** Seeds a field the legacy importer generated, with its presentation in {@code _ui}. */
+  String seedLegacyField(String folder, String identifier, String version, String status, ObjectNode valueConstraints,
+                         String instanceKey, ObjectNode ui) {
+    String id = seedLegacyField(folder, identifier, version, status, valueConstraints, instanceKey);
+    fields.get(id).set("_ui", ui);
+    return id;
+  }
+
   // ---------------------------------------------------------------------------------------------------------------
   // Reads
 
@@ -169,6 +185,14 @@ final class FakeCedar implements CedarClient {
     if (!rules.has("datatype")) {
       throw refuse("POST", 400, "datatype is required");
     }
+    String datatype = rules.get("datatype").asText();
+    if (!DATATYPES.contains(datatype)) {
+      // Datatypes are case-sensitive; xsd:Date or xsd:datetime is not a supported spelling.
+      throw refuse("POST", 400, "unsupported datatype " + datatype);
+    }
+    if (TEMPORAL.contains(datatype) && rules.size() != 1) {
+      throw refuse("POST", 400, "a temporal definition holds exactly datatype");
+    }
     if (rules.has("values") && rules.get("values").isEmpty()) {
       throw refuse("POST", 400, "empty positive set");
     }
@@ -211,6 +235,21 @@ final class FakeCedar implements CedarClient {
   public Versioned createField(String folderId, String yaml) throws CedarCallException {
     track("createField");
     ObjectNode input = MiniYaml.parse(yaml);
+    String type = input.path("type").asText();
+    if (!INPUT_TYPES.containsKey(type)) {
+      throw refuse("POST", 400, "unsupported field type " + type);
+    }
+    if (input.has("constraint")) {
+      for (String key : INLINE_RULE_KEYS) {
+        if (input.has(key)) {
+          throw refuse("POST", 400, "inline " + key + " beside a constraint reference");
+        }
+      }
+      JsonNode reference = input.get("constraint");
+      if (reference.size() != 2 || !reference.has("id") || !reference.has("version")) {
+        throw refuse("POST", 400, "constraint needs exactly id and version");
+      }
+    }
     String id = BASE + "template-fields/" + (++sequence);
     ObjectNode body = F.objectNode();
     body.put("@id", id);
@@ -220,8 +259,17 @@ final class FakeCedar implements CedarClient {
     body.put("pav:version", "0.0.1");
     body.put("bibo:status", "bibo:draft");
     body.put("schema:schemaVersion", "1.6.0");
+    ObjectNode ui = body.putObject("_ui").put("inputType", INPUT_TYPES.get(type));
+    if ("temporal-field".equals(type)) {
+      if (!input.hasNonNull("granularity")) {
+        throw refuse("POST", 400, "a temporal field needs granularity on creation");
+      }
+      ui.set("temporalGranularity", input.get("granularity"));
+      if (input.has("inputTimeFormat")) ui.set("inputTimeFormat", input.get("inputTimeFormat"));
+      if (input.has("inputTimeZone")) ui.set("timezoneEnabled", input.get("inputTimeZone"));
+    }
     ObjectNode properties = body.putObject("properties");
-    properties.putObject("controlled-term-field".equals(input.path("type").asText()) ? "@id" : "@value");
+    properties.putObject("controlled-term-field".equals(type) ? "@id" : "@value");
     ObjectNode local = F.objectNode().put("requiredValue", false).put("multipleChoice", false);
     body.set("_valueConstraints", local);
     if (input.has("constraint")) {
@@ -315,6 +363,13 @@ final class FakeCedar implements CedarClient {
       throw refuse(method, 400, "binding does not resolve to a published revision with that version");
     }
     JsonNode rules = definition.get("_valueConstraints");
+    String datatype = rules.path("datatype").asText();
+    // Field families: a temporal definition binds only to a temporal field, and no other definition does.
+    boolean temporalField = "temporal".equals(field.path("_ui").path("inputType").asText(null));
+    if (TEMPORAL.contains(datatype) != temporalField) {
+      throw refuse(method, 400, "definition " + datatype + " cannot bind to input type "
+          + field.path("_ui").path("inputType").asText(null));
+    }
     ObjectNode local = F.objectNode();
     JsonNode current = field.get("_valueConstraints");
     for (String flag : List.of("requiredValue", "multipleChoice", "defaultValue")) {
@@ -322,7 +377,9 @@ final class FakeCedar implements CedarClient {
         local.set(flag, current.get(flag));
       }
     }
-    switch (rules.path("datatype").asText()) {
+    if (TEMPORAL.contains(datatype)) {
+      local.put("temporalType", datatype);
+    } else switch (datatype) {
       case "iri" -> {
         ArrayNode classes = local.putArray("classes");
         for (JsonNode value : rules.path("values")) {

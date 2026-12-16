@@ -29,9 +29,11 @@ import java.util.Set;
  * when the legacy importer did not enforce it either. An empty or ambiguous permissible value list is refused rather
  * than published as an unconstrained definition.
  *
- * <p>Datatype classes follow the legacy importer's lists in {@link CadsrConstants}. Temporal, boolean and URI
- * domains are refused, because value-constraint bindings for those field types are not yet defined. Datatypes the
- * legacy importer also refused stay refused.
+ * <p>String and numeric datatype classes follow the legacy importer's lists in {@link CadsrConstants}. A temporal
+ * domain maps only when its caDSR datatype names a calendar date, a time of day or a date and time without doubt.
+ * Datatypes that can hold more than one of these, durations, quantities of time and intervals are refused with
+ * their own reason. Boolean and URI domains are refused, because value-constraint bindings for those field types
+ * are not yet defined. Datatypes the legacy importer also refused stay refused.
  */
 public final class DomainMapper {
 
@@ -47,6 +49,35 @@ public final class DomainMapper {
   private static final String XSD_FLOAT = "xsd:float";
   private static final String XSD_DOUBLE = "xsd:double";
   private static final Set<String> INTEGER_TYPES = Set.of(XSD_INT, XSD_LONG, XSD_SHORT, XSD_BYTE);
+
+  /** caDSR datatypes that name exactly one temporal type, with that type. Matched by exact spelling. */
+  static final Map<String, String> TEMPORAL_TYPES = Map.of(
+      CadsrConstants.DATE, TemporalFields.XSD_DATE,
+      CadsrConstants.TIME, TemporalFields.XSD_TIME,
+      CadsrConstants.DATE_TIME, TemporalFields.XSD_DATETIME,
+      CadsrConstants.DATETIME, TemporalFields.XSD_DATETIME,
+      CadsrConstants.XSD_DATETIME, TemporalFields.XSD_DATETIME,
+      CadsrConstants.JAVA_TIMESTAMP, TemporalFields.XSD_DATETIME);
+
+  /**
+   * Point-in-time datatypes whose precision varies or whose usage mixes dates and timestamps. A Java date is an
+   * instant, and the ISO 21090 and HL7 timestamp flavors allow reduced precision or disagree with the legacy mapping.
+   */
+  static final Set<String> AMBIGUOUS_TEMPORAL = Set.of(
+      CadsrConstants.JAVA_DATE, CadsrConstants.HL7TSV3, CadsrConstants.ISO21090TSV1,
+      CadsrConstants.ISO21090TSDATFLV1, CadsrConstants.ISO21090TSDTTIV1, CadsrConstants.ISO21090TSDTTIFLV1,
+      CadsrConstants.ISO21090TSDATEV1, CadsrConstants.ISO21090TSBIRTHV1, CadsrConstants.HL7TSDATETIMEV3,
+      CadsrConstants.HL7TSDATEFULLV3);
+
+  /** Quantities and ratios of time. They measure a duration rather than identify a point in time. */
+  static final Set<String> DURATION_TEMPORAL = Set.of(
+      CadsrConstants.ISO21090PQTIMEV1, CadsrConstants.HL7PQTIMEV3, CadsrConstants.HL7URGPQTIMEV3,
+      CadsrConstants.HL7RTOPQPQTIMEV3, CadsrConstants.HL7RTOINTNONNEGPQTIM);
+
+  /** Intervals of points in time. */
+  static final Set<String> INTERVAL_TEMPORAL = Set.of(
+      CadsrConstants.HL7IVLTSDATEFULLV3, CadsrConstants.HL7IVLTSDATETIMEV3, CadsrConstants.HL7IVLTSDATEV3,
+      CadsrConstants.HL7IVLEXPRTSDATETIME);
 
   private final ImportOptions options;
 
@@ -84,10 +115,27 @@ public final class DomainMapper {
     if (CadsrConstants.ALL_NUMERIC_LIST.contains(datatype)) {
       return mapNumeric(domain, key, name, description, findings);
     }
+    if (TEMPORAL_TYPES.containsKey(datatype)) {
+      return mapTemporal(domain, key, name, description, TEMPORAL_TYPES.get(datatype), findings);
+    }
+    if (AMBIGUOUS_TEMPORAL.contains(datatype)) {
+      return DomainMapping.unsupported(key, name, "temporal-datatype-ambiguous",
+          "Datatype '" + datatype + "' can hold a date, a date and time, or a value of reduced precision. No single "
+              + "temporal type represents it faithfully, so the domain is not converted.", findings);
+    }
+    if (DURATION_TEMPORAL.contains(datatype)) {
+      return DomainMapping.unsupported(key, name, "temporal-duration-unsupported",
+          "Datatype '" + datatype + "' is a quantity or duration of time, not a point in time. A temporal "
+              + "definition cannot represent it.", findings);
+    }
+    if (INTERVAL_TEMPORAL.contains(datatype)) {
+      return DomainMapping.unsupported(key, name, "temporal-interval-unsupported",
+          "Datatype '" + datatype + "' is an interval of time. A temporal definition holds one point in time.",
+          findings);
+    }
     if (CadsrConstants.ALL_TEMPORAL_LIST.contains(datatype)) {
       return DomainMapping.unsupported(key, name, "temporal-binding-unsupported",
-          "Datatype '" + datatype + "' maps to a temporal field, which cannot yet bind to a value constraint.",
-          findings);
+          "Datatype '" + datatype + "' has no agreed temporal mapping.", findings);
     }
     if (CadsrConstants.ALL_BOOLEAN_LIST.contains(datatype)) {
       return DomainMapping.unsupported(key, name, "boolean-binding-unsupported",
@@ -401,6 +449,83 @@ public final class DomainMapper {
     }
     return new DomainMapping(key, DomainMapping.Status.MAPPED, ConstraintKind.NUMERIC, name, description, rules,
         Canonical.ruleDigest(rules), List.of(), null, null, findings);
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Temporal
+
+  /**
+   * Maps a domain whose datatype names one temporal type. The definition holds only that datatype. The display
+   * format selects the granularity of a new field when it states components of the same temporal type, is reported
+   * when it states coarser precision, and refuses the domain when it belongs to another temporal type. Lengths are
+   * reported. Ranges, units and decimal places would be dropped and change the meaning of the source, so they
+   * refuse the domain.
+   */
+  private DomainMapping mapTemporal(SourceValueDomain domain, DomainKey key, String name, String description,
+                                    String temporalType, List<Finding> findings) {
+    String subject = key.subject();
+    String datatype = domain.datatype();
+    if (domain.minimumValue() != null || domain.maximumValue() != null) {
+      return DomainMapping.unsupported(key, name, "temporal-range-unsupported",
+          "Datatype '" + datatype + "' states a range from " + quote(String.valueOf(domain.minimumValue())) + " to "
+              + quote(String.valueOf(domain.maximumValue())) + ". A temporal definition holds no range, and dropping "
+              + "it would accept values the source forbids.", findings);
+    }
+    if (domain.unitOfMeasure() != null || domain.decimalPlace() != null) {
+      return DomainMapping.unsupported(key, name, "temporal-quantity-unsupported",
+          "Datatype '" + datatype + "' states a unit " + quote(String.valueOf(domain.unitOfMeasure()))
+              + " or decimal places " + quote(String.valueOf(domain.decimalPlace())) + ", which describe a quantity "
+              + "rather than a point in time.", findings);
+    }
+    String displayFormat = domain.displayFormat();
+    String granularity = TemporalFields.fullPrecision(temporalType);
+    String clock = TemporalFields.hasTime(temporalType) ? TemporalFields.CLOCK_24H : null;
+    if (displayFormat != null) {
+      TemporalFields.Format format = TemporalFields.format(displayFormat);
+      if (format == null) {
+        return DomainMapping.unsupported(key, name, "temporal-display-format-unrecognized",
+            "Cannot infer the precision of " + temporalType + " from display format " + quote(displayFormat) + ".",
+            findings);
+      } else if (!format.temporalType().equals(temporalType)) {
+        return DomainMapping.unsupported(key, name, "temporal-display-format-incompatible",
+            "Display format " + quote(displayFormat) + " states " + format.temporalType() + " components, but "
+                + "datatype '" + datatype + "' is " + temporalType + ". The format is not coerced.", findings);
+      } else {
+        granularity = format.granularity();
+        if (format.clock() != null) {
+          clock = format.clock();
+        }
+        if (TemporalFields.isReduced(temporalType, granularity)) {
+          findings.add(Finding.warning("temporal-precision-reduced", subject,
+              "Display format " + quote(displayFormat) + " states precision to the " + granularity + ". A new "
+                  + "field shows granularity " + granularity + ", while the definition remains " + temporalType
+                  + "."));
+        }
+      }
+      findings.add(Finding.warning("display-format-not-enforced", subject,
+          "Display format " + quote(displayFormat) + " is not enforced. It selects only the presentation of a new "
+              + "field."));
+    }
+    if (domain.minimumLength() != null || domain.maximumLength() != null) {
+      findings.add(Finding.warning("length-not-enforced-for-temporal", subject,
+          "Character lengths " + quote(String.valueOf(domain.minimumLength())) + " to "
+              + quote(String.valueOf(domain.maximumLength())) + " on a temporal domain are not enforced."));
+    }
+    ObjectNode rules = F.objectNode();
+    rules.put("datatype", temporalType);
+    ObjectNode ui = F.objectNode();
+    ui.put(TemporalFields.UI_GRANULARITY, granularity);
+    if (clock != null) {
+      ui.put(TemporalFields.UI_TIME_FORMAT, clock);
+      ui.put(TemporalFields.UI_TIMEZONE, false);
+    }
+    ObjectNode source = F.objectNode();
+    source.put("datatype", datatype);
+    source.put("displayFormat", displayFormat);
+    source.put("minimumLength", domain.minimumLength());
+    source.put("maximumLength", domain.maximumLength());
+    return new DomainMapping(key, DomainMapping.Status.MAPPED, ConstraintKind.TEMPORAL, name, description, rules,
+        Canonical.ruleDigest(rules), List.of(), null, null, findings, ui, source);
   }
 
   /** The legacy importer's number type for a caDSR numeric datatype, or null. */

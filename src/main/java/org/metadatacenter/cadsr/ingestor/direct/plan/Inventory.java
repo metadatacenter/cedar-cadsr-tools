@@ -289,6 +289,19 @@ public final class Inventory {
           .put("status", r.status()).put("previousVersion", r.previousVersion())
           .put("boundId", r.boundId()).put("boundVersion", r.boundVersion());
       n.set("rules", Canonical.sorted(r.effectiveRules()));
+      // The planner reads the input type and temporal granularity to decide whether a field can be rebound.
+      JsonNode ui = r.body().get("_ui");
+      if (ui != null && ui.isObject()) {
+        ObjectNode presentation = f.objectNode();
+        for (String key : List.of("inputType", "temporalGranularity")) {
+          if (ui.has(key)) {
+            presentation.set(key, ui.get(key));
+          }
+        }
+        if (presentation.size() > 0) {
+          n.set("ui", Canonical.sorted(presentation));
+        }
+      }
       n.set("properties", Canonical.sorted(r.body().path("properties").isMissingNode() ? null
           : f.textNode(String.join(",", fieldNames(r.body().path("properties"))))));
     });

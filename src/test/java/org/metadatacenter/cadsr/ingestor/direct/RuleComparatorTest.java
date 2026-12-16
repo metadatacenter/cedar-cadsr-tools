@@ -88,6 +88,43 @@ class RuleComparatorTest {
     assertEquals(SAME, compare(legacy, codes).verdict());
   }
 
+  @Test void temporalBindingsProveTheExactProjectedTypeForEachDatatype() {
+    for (var datatype : List.of("DATE", "TIME", "DATETIME")) {
+      var temporal = map(Synthetic.nonEnumerated("8600101", "1", datatype));
+      var type = temporal.rules().path("datatype").asText();
+      var stored = rules().put("requiredValue", true).put("temporalType", type);
+      assertTrue(verifyProjection(stored, temporal).isEmpty(), datatype);
+      assertEquals(SAME, compare(stored, temporal).verdict());
+      assertEquals(NARROWED, compare(rules().put("requiredValue", false), temporal).verdict());
+      // The type is compared exactly, including case.
+      var otherCase = rules().put("temporalType", type.toUpperCase());
+      assertEquals(1, verifyProjection(otherCase, temporal).size());
+      assertEquals(CHANGED, compare(otherCase, temporal).verdict());
+      assertEquals(1, verifyProjection(rules(), temporal).size(), "A missing type is not a proof");
+      assertFalse(verifyProjection(null, temporal).isEmpty());
+      // Rules of another family beside the type are refused, even with the right type.
+      assertEquals(1, verifyProjection(stored.deepCopy().put("maxLength", 10), temporal).size());
+      assertEquals(CHANGED, compare(stored.deepCopy().put("numberType", "xsd:int"), temporal).verdict());
+    }
+    var date = map(Synthetic.nonEnumerated("8600102", "1", "DATE"));
+    var dateTime = map(Synthetic.nonEnumerated("8600103", "1", "DATETIME"));
+    assertEquals(CHANGED, compare(rules().put("temporalType", "xsd:dateTime"), date).verdict());
+    assertFalse(verifyProjection(rules().put("temporalType", "xsd:date"), dateTime).isEmpty());
+  }
+
+  @Test void otherFamiliesNeverAcceptATemporalType() {
+    var text = map(Synthetic.nonEnumerated("8200001", "1", "CHARACTER").lengths("2", "35"));
+    var temporalText = rules().put("minLength", 2).put("maxLength", 35).put("temporalType", "xsd:date");
+    assertEquals(CHANGED, compare(temporalText, text).verdict());
+    assertEquals(1, verifyProjection(temporalText, text).size());
+    var number = map(Synthetic.nonEnumerated("8300001", "1", "NUMBER"));
+    var temporalNumber = rules().put("numberType", "xsd:float").put("temporalType", "xsd:time");
+    assertEquals(CHANGED, compare(temporalNumber, number).verdict());
+    assertEquals(1, verifyProjection(temporalNumber, number).size());
+    var codes = map(ApplierTest.smoking("1"));
+    assertEquals(CHANGED, compare(rules().put("temporalType", "xsd:date"), codes).verdict());
+  }
+
   @Test void anExternalCollectionCannotBeProvedEquivalentByCountsOrByExplicitMembersBesideIt() {
     var codes = map(ApplierTest.smoking("1"));
     for (String source : List.of("ontologies", "branches", "valueSets")) {

@@ -15,6 +15,7 @@ import org.metadatacenter.cadsr.ingestor.direct.source.SourceValueDomain;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -259,13 +260,159 @@ class DomainMapperTest {
   @Test
   void unsupportedFamiliesAreRefusedWithReasons() {
     List<String> reasons = new ArrayList<>();
-    reasons.add(map(Synthetic.nonEnumerated("8400001", "1", "DATE")).reasonCode());
+    reasons.add(map(Synthetic.nonEnumerated("8400001", "1", "java.util.Date")).reasonCode());
     reasons.add(map(Synthetic.nonEnumerated("8400002", "1", "BOOLEAN")).reasonCode());
     reasons.add(map(Synthetic.nonEnumerated("8400003", "1", "UMLUriv1.0")).reasonCode());
     reasons.add(map(Synthetic.nonEnumerated("8400004", "1", "HL7INTPOSv3")).reasonCode());
     reasons.add(map(Synthetic.nonEnumerated("8400005", "1", "binary")).reasonCode());
-    assertEquals(List.of("temporal-binding-unsupported", "boolean-binding-unsupported", "uri-binding-unsupported",
+    assertEquals(List.of("temporal-datatype-ambiguous", "boolean-binding-unsupported", "uri-binding-unsupported",
         "datatype-not-mapped", "datatype-not-mapped"), reasons);
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Temporal
+
+  private static DomainMapping temporal(String datatype, String displayFormat) {
+    return map(Synthetic.nonEnumerated("8600001", "1", datatype).displayFormat(displayFormat));
+  }
+
+  @Test
+  void eachFaithfulTemporalDatatypeBecomesADefinitionWithExactlyItsDatatype() {
+    Map<String, String> expected = Map.of("DATE", "xsd:date", "TIME", "xsd:time", "DATE/TIME", "xsd:dateTime",
+        "DATETIME", "xsd:dateTime", "xsd:dateTime", "xsd:dateTime", "java.sql.Timestamp", "xsd:dateTime");
+    expected.forEach((datatype, type) -> {
+      DomainMapping mapping = temporal(datatype, null);
+      assertTrue(mapping.isMapped(), datatype);
+      assertEquals(ConstraintKind.TEMPORAL, mapping.kind());
+      assertEquals("temporal-field", mapping.kind().fieldType());
+      assertEquals(1, mapping.rules().size(), "Only the datatype: " + mapping.rules());
+      assertEquals(type, mapping.rules().get("datatype").asText());
+      assertEquals(datatype, mapping.source().get("datatype").asText(), "The source datatype stays in the report");
+      assertTrue(mapping.entries().isEmpty());
+    });
+  }
+
+  @Test
+  void aNewFieldsPresentationFollowsTheFullPrecisionOfItsType() {
+    JsonNode date = temporal("DATE", null).fieldUi();
+    assertEquals("day", date.get("temporalGranularity").asText());
+    assertFalse(date.has("inputTimeFormat"), "A date has no clock");
+    assertFalse(date.has("timezoneEnabled"));
+    for (String datatype : List.of("TIME", "DATETIME")) {
+      JsonNode ui = temporal(datatype, null).fieldUi();
+      assertEquals("second", ui.get("temporalGranularity").asText());
+      assertEquals("24h", ui.get("inputTimeFormat").asText());
+      assertFalse(ui.get("timezoneEnabled").asBoolean(true));
+    }
+  }
+
+  @Test
+  void aDisplayFormatSelectsPresentationButNeverTheRules() {
+    DomainMapping day = temporal("DATE", "MM/DD/YYYY");
+    assertEquals("day", day.fieldUi().get("temporalGranularity").asText());
+    assertFalse(findingCodes(day).contains("temporal-precision-reduced"));
+    assertTrue(findingCodes(day).contains("display-format-not-enforced"));
+    assertEquals("MM/DD/YYYY", day.source().get("displayFormat").asText());
+
+    DomainMapping year = temporal("DATE", "YYYY");
+    assertTrue(year.isMapped());
+    assertEquals("year", year.fieldUi().get("temporalGranularity").asText());
+    assertTrue(findingCodes(year).contains("temporal-precision-reduced"), "Reduced precision is reported");
+    assertEquals("xsd:date", year.rules().get("datatype").asText(), "The format never changes the datatype");
+
+    DomainMapping clock = temporal("TIME", "TIME (HR(24):MN)");
+    assertEquals("minute", clock.fieldUi().get("temporalGranularity").asText());
+    assertEquals("24h", clock.fieldUi().get("inputTimeFormat").asText());
+    assertTrue(findingCodes(clock).contains("temporal-precision-reduced"));
+    assertEquals("second", temporal("TIME", "hh:mm:ss").fieldUi().get("temporalGranularity").asText());
+
+    // Presentation is field-local, so it leaves the shared definition and its digest alone.
+    assertEquals(temporal("DATE", null).ruleDigest(), year.ruleDigest());
+    assertEquals(day.ruleDigest(), year.ruleDigest());
+    assertNotEquals(temporal("DATE", null).ruleDigest(), temporal("DATETIME", null).ruleDigest());
+    assertNotEquals(temporal("TIME", null).ruleDigest(), temporal("DATETIME", null).ruleDigest());
+  }
+
+  @Test
+  void aDisplayFormatOfAnotherTemporalTypeIsRefusedRatherThanCoerced() {
+    assertEquals("temporal-display-format-incompatible", temporal("DATE", "hh:mm").reasonCode());
+    assertEquals("temporal-display-format-incompatible", temporal("TIME", "YYYY-MM-DD").reasonCode());
+    assertEquals("temporal-display-format-incompatible", temporal("DATE/TIME", "MM/DD/YYYY").reasonCode(),
+        "A date-only format would drop the time of a date and time");
+    assertEquals("temporal-display-format-incompatible", temporal("DATETIME", "hh:mm").reasonCode());
+  }
+
+  @Test
+  void anUnrecognizedDisplayFormatCannotSilentlyGainPrecision() {
+    for (String datatype : List.of("DATE", "TIME", "DATETIME")) {
+      DomainMapping mapping = temporal(datatype, "an unknown format");
+      assertFalse(mapping.isMapped(), datatype);
+      assertEquals("temporal-display-format-unrecognized", mapping.reasonCode());
+    }
+    for (String format : List.of("hh:mm:rr", "hh:mm:ss:rr")) {
+      assertEquals("temporal-display-format-unrecognized", temporal("TIME", format).reasonCode());
+    }
+    for (String format : List.of("DD/MON/YYYY", "YYYYMMDD")) {
+      assertEquals("day", temporal("DATE", format).fieldUi().get("temporalGranularity").asText());
+    }
+  }
+
+  @Test
+  void ambiguousDurationAndIntervalDatatypesAreRefusedWithTheirOwnReasons() {
+    for (String datatype : List.of("java.util.Date", "HL7TSv3", "ISO21090TSv1.0", "ISO21090TSDATFLv1.0",
+        "ISO21090TSDTTIv1.0", "HL7TSDATETIMEv3")) {
+      DomainMapping mapping = temporal(datatype, null);
+      assertFalse(mapping.isMapped(), datatype);
+      assertEquals("temporal-datatype-ambiguous", mapping.reasonCode(), datatype);
+      assertNull(mapping.rules());
+    }
+    for (String datatype : List.of("ISO21090PQTIMEv1.0", "HL7PQTIMEv3", "HL7URGPQTIMEv3")) {
+      assertEquals("temporal-duration-unsupported", temporal(datatype, null).reasonCode(), datatype);
+    }
+    for (String datatype : List.of("HL7IVLTSDATEv3", "HL7IVLTSDATETIMEv3", "HL7IVLEXPRTSDATETIME")) {
+      assertEquals("temporal-interval-unsupported", temporal(datatype, null).reasonCode(), datatype);
+    }
+  }
+
+  @Test
+  void temporalDatatypesMatchOnlyTheirExactSpelling() {
+    for (String datatype : List.of("date", "Date", "time", "xsd:datetime", "XSD:DATETIME", "DateTime")) {
+      DomainMapping mapping = temporal(datatype, null);
+      assertFalse(mapping.isMapped(), datatype);
+      assertEquals("datatype-not-mapped", mapping.reasonCode(), datatype);
+    }
+  }
+
+  @Test
+  void rangesUnitsAndPrecisionRefuseATemporalDomainButLengthsAreOnlyReported() {
+    assertEquals("temporal-range-unsupported",
+        map(Synthetic.nonEnumerated("8600002", "1", "DATE").range("01/01/1900", null)).reasonCode());
+    assertEquals("temporal-range-unsupported",
+        map(Synthetic.nonEnumerated("8600003", "1", "TIME").range(null, "23:59")).reasonCode());
+    assertEquals("temporal-quantity-unsupported",
+        map(Synthetic.nonEnumerated("8600004", "1", "TIME").unit("minutes")).reasonCode());
+    assertEquals("temporal-quantity-unsupported",
+        map(Synthetic.nonEnumerated("8600005", "1", "DATETIME").decimals("2")).reasonCode());
+    DomainMapping lengths = map(Synthetic.nonEnumerated("8600006", "1", "DATE").lengths("1", "8"));
+    assertTrue(lengths.isMapped());
+    assertEquals(1, lengths.rules().size());
+    assertTrue(findingCodes(lengths).contains("length-not-enforced-for-temporal"));
+    assertEquals("8", lengths.source().get("maximumLength").asText());
+  }
+
+  @Test
+  void earlierOutcomesOfTemporalSpellingsInOtherFamiliesAreUnchanged() {
+    // An enumerated date list stays coded, SAS dates stay integers and a date-shaped string stays a string.
+    DomainMapping coded = map(Synthetic.enumerated("8600007", "1").datatype("DATE")
+        .pv("2020-01-01", "New Year", "6860001"));
+    assertEquals(ConstraintKind.CODED, coded.kind());
+    assertNull(coded.fieldUi());
+    DomainMapping sas = map(Synthetic.nonEnumerated("8600008", "1", "SAS Date"));
+    assertEquals(ConstraintKind.NUMERIC, sas.kind());
+    assertEquals("xsd:int", sas.rules().get("datatype").asText());
+    DomainMapping string = map(Synthetic.nonEnumerated("8600009", "1", "Date Alpha DVG"));
+    assertEquals(ConstraintKind.STRING, string.kind());
+    assertNull(string.source(), "Other kinds keep their earlier plan shape");
   }
 
   @Test

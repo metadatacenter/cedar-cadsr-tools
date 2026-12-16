@@ -11,7 +11,9 @@ import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarClient;
 import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarClient.Versioned;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.Canonical;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.RuleComparator;
+import org.metadatacenter.cadsr.ingestor.direct.mapping.TemporalFields;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.YamlEmitter;
+import org.metadatacenter.cadsr.ingestor.direct.model.ConstraintKind;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainKey;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
 import org.metadatacenter.cadsr.ingestor.direct.model.Finding;
@@ -32,6 +34,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -283,6 +286,14 @@ public final class Applier {
     yaml.put("type", field.fieldType);
     yaml.put("name", field.name);
     yaml.put("description", field.description);
+    // The YAML reader needs the precision before it can resolve the reference.
+    if (field.fieldUi != null) {
+      yaml.set("granularity", field.fieldUi.required(TemporalFields.UI_GRANULARITY));
+      if (field.fieldUi.has(TemporalFields.UI_TIME_FORMAT)) {
+        yaml.set("inputTimeFormat", field.fieldUi.required(TemporalFields.UI_TIME_FORMAT));
+        yaml.set("inputTimeZone", field.fieldUi.required(TemporalFields.UI_TIMEZONE));
+      }
+    }
     ObjectNode constraint = yaml.putObject("constraint");
     constraint.put("id", target.id());
     constraint.put("version", target.version());
@@ -322,6 +333,19 @@ public final class Applier {
       ArrayNode alternates = body.putArray("skos:altLabel");
       field.alternateQuestions.forEach(alternates::add);
       changed = true;
+    }
+    if (field.fieldUi != null) {
+      // Presentation of a temporal field: only keys the field does not state yet, so local choices survive a resume.
+      JsonNode existing = body.get(TemporalFields.UI);
+      ObjectNode ui = existing instanceof ObjectNode object ? object : body.putObject(TemporalFields.UI);
+      var keys = field.fieldUi.fields();
+      while (keys.hasNext()) {
+        var entry = keys.next();
+        if (!ui.has(entry.getKey())) {
+          ui.set(entry.getKey(), entry.getValue().deepCopy());
+          changed = true;
+        }
+      }
     }
     if (!changed) {
       return current;
@@ -381,6 +405,7 @@ public final class Applier {
       problems.add("The stored binding is " + body.path("_valueConstraintRef") + ".");
     }
     problems.addAll(RuleComparator.verifyProjection(body.get("_valueConstraints"), mapping));
+    problems.addAll(familyProblems(body, mapping));
     String version = body.path("pav:version").asText(null);
     if (field.publishVersion != null && !Inventory.PUBLISHED.equals(body.path("bibo:status").asText())) {
       problems.add("The field did not read back as published.");
@@ -395,9 +420,33 @@ public final class Applier {
   }
 
   /**
+   * Checks that a stored bound field belongs to the family of its definition. A temporal definition binds only to a
+   * temporal field whose granularity its type can show. Any other definition binds only to a field without temporal
+   * traits.
+   */
+  public static List<String> familyProblems(JsonNode body, DomainMapping mapping) {
+    List<String> problems = new ArrayList<>();
+    if (mapping.kind() == ConstraintKind.TEMPORAL) {
+      if (!TemporalFields.isTemporalField(body)) {
+        problems.add("The bound field is not a temporal field: " + body.path(TemporalFields.UI) + ".");
+      }
+      String type = mapping.rules().path("datatype").asText();
+      String granularity = body.path(TemporalFields.UI).path(TemporalFields.UI_GRANULARITY).asText(null);
+      if (granularity != null && !TemporalFields.allowsGranularity(type, granularity)) {
+        problems.add("The field shows granularity " + granularity + ", which a " + type + " field cannot show.");
+      }
+    } else if (TemporalFields.hasTemporalTrait(body)) {
+      problems.add("The bound field presents temporal answers, but its definition is "
+          + mapping.kind().name().toLowerCase(Locale.ROOT) + ".");
+    }
+    return problems;
+  }
+
+  /**
    * A copy of a field with the exact binding added and its inline rule keys removed. Local flags such as
-   * {@code requiredValue}, {@code multipleChoice} and {@code defaultValue} stay. The server inserts the verified
-   * effective rules of the bound revision.
+   * {@code requiredValue}, {@code multipleChoice} and {@code defaultValue} stay, and so does the presentation in
+   * {@code _ui}, including the granularity, clock and time-zone switch of a temporal field. The server inserts the
+   * verified effective rules of the bound revision.
    */
   public static ObjectNode bind(JsonNode field, String constraintId, String constraintVersion) {
     ObjectNode body = field.deepCopy();

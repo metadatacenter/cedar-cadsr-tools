@@ -25,6 +25,9 @@ The value domain determines which CEDAR rules the importer can represent.
   value meaning and identified by an IRI that the importer mints from the domain public ID and the exact code.
 - A non-enumerated character domain becomes a string constraint with the source's minimum and maximum lengths.
 - A non-enumerated numeric domain becomes a number constraint with its number type, bounds, decimal places and unit.
+- A non-enumerated temporal domain becomes a temporal constraint. Its only rule is its datatype, which is
+  `xsd:date` for `DATE`, `xsd:time` for `TIME`, and `xsd:dateTime` for `DATE/TIME`, `DATETIME`, `xsd:dateTime`
+  and `java.sql.Timestamp`. The field that binds to it is a temporal field.
 
 An answer IRI has the form `<namespace><domain public ID>/codes/<percent-encoded code>`. It depends on nothing else,
 so a new label, a new domain version or a corrected concept mapping leaves the identity of an answer unchanged.
@@ -34,6 +37,38 @@ A new version of a caDSR domain becomes a new revision of the same value constra
 series is published as version 1.0.0, and each later domain version raises the minor version. A revision is never
 rewritten after publication. When the same domain version arrives with different rules, the importer reports a
 conflict and publishes nothing for that key.
+
+### Temporal Domains
+
+A temporal definition holds only its datatype. The granularity of a field, its clock and its time-zone switch are
+presentation, so they belong to the field and never to the shared definition. Two fields that share one definition
+can present it differently.
+
+The importer derives a temporal type only from the caDSR datatype, never from a display format. The display format
+selects the granularity of a field the importer creates. `MM/DD/YYYY` gives granularity `day`, and
+`TIME (HR(24):MN)` gives granularity `minute` with a 24-hour clock. A format with coarser precision than its type,
+such as `YYYY` for a date or `hh:mm` for a time, still selects its own granularity, and the plan reports
+`temporal-precision-reduced`. An unknown format such as `hh:mm:rr` blocks automatic binding with
+`temporal-display-format-unrecognized`. A format that conflicts with the datatype also blocks binding.
+The initial field creation request includes the precision and any clock and time-zone settings. Without a display format, a
+date field shows days, and a time or date-and-time field shows seconds on a 24-hour clock with the time zone switched
+off.
+
+No display format and no length is enforced as a rule. The plan reports both as warnings and keeps the source
+datatype, display format and lengths in the `source` entry of the domain. A minimum or maximum value, a unit or
+decimal places cannot be carried by a temporal definition. Dropping them would change the meaning of the source, so
+they refuse the domain.
+
+Some caDSR datatypes do not identify one temporal type. `java.util.Date` and the ISO 21090 and HL7 timestamp flavors
+can hold a date, a date and time, or a value of reduced precision. They are refused as `temporal-datatype-ambiguous`.
+Quantities of time, such as `ISO21090PQTIMEv1.0`, are refused as `temporal-duration-unsupported`, and intervals, such
+as `HL7IVLTSDATEv3`, as `temporal-interval-unsupported`. Datatypes match only their exact spelling. An enumerated
+temporal domain remains a coded list, and SAS dates and times remain integers, as before.
+
+After binding, the importer checks that the field stores exactly the bound type as its `temporalType`, holds no rule
+of another family, and remains a temporal field whose granularity that type can show.
+
+### Fields
 
 A CDE becomes a field whose `schema:identifier` is the CDE public ID and whose version is the CDE version padded to
 three parts, as in the legacy tool. The preferred question text becomes the field's preferred label, and the
@@ -54,9 +89,18 @@ shape, such as a text field for a coded domain, is always retained. Legacy field
 sets cannot be compared without BioPortal. The plan marks them `UNVERIFIABLE` with a warning, and the importer
 rebinds them.
 
+Temporal and literal fields both store answers as values, so the importer also compares field families. A field is
+rebound to a temporal definition only when it is a temporal field of the same temporal type and shows a granularity
+that type can show. A text field, a field of another temporal type, or a field with neither a temporal input type
+nor a temporal type is retained, even with `--allow-widening`. A temporal field is never rebound to a coded, string
+or numeric definition. A rebound temporal field keeps its granularity, clock, time-zone switch, default and flags.
+When its granularity differs from the one the display format suggests, the plan notes the difference and keeps the
+field's choice.
+
 ### What Is Not Converted
 
-Some domains have no faithful value constraint today. Date, time, boolean and URI domains, domains with an empty or
+Some domains have no faithful value constraint today. Boolean and URI domains, ambiguous temporal datatypes,
+durations and intervals of time, temporal domains with ranges, units or decimal places, domains with an empty or
 ambiguous enumeration, and domains whose stated bounds contradict each other are reported as unsupported. Their CDEs
 are not converted, and an existing field for such a CDE is retained unchanged. The plan lists every such CDE with a
 reason code.
@@ -295,5 +339,5 @@ Changing any of the following options changes the plan digest.
 - Categories are attached only to fields the importer creates. A successor revision keeps the categories of its
   predecessor if the server carries them over. If attaching categories fails, the field stays bound and published
   and the apply report contains a warning. Categories are not attached again automatically.
-- Date, time, boolean and URI domains are not converted.
+- Boolean and URI domains, and temporal datatypes that do not identify one temporal type, are not converted.
 - The forms translator still uses the legacy path.
