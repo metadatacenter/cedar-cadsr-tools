@@ -2,7 +2,9 @@ package org.metadatacenter.cadsr.ingestor.direct.cedar;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.metadatacenter.cadsr.ingestor.direct.Checks;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
@@ -46,14 +48,14 @@ class HttpCedarClientTest {
   private static final String CONSTRAINT = "https://repo.example.org/value-constraints/0f3c";
   private static final String FOLDER = "https://repo.metadatacenter.org/folders/7c2d5f1e-1111-4222-8333-944455556666";
 
-  record Recorded(String method, URI uri, Map<String, List<String>> headers, String body) {
-    String header(String name) {
+  record Recorded(String method, URI uri, Map<String, List<String>> headers, @Nullable String body) {
+    @Nullable String header(String name) {
       return headers.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase(name))
           .map(e -> e.getValue().get(0)).findFirst().orElse(null);
     }
   }
 
-  record Reply(int status, String body, String etag) {
+  record Reply(int status, String body, @Nullable String etag) {
   }
 
   /** An HttpClient that records requests and answers from a queue. */
@@ -61,7 +63,7 @@ class HttpCedarClientTest {
     final List<Recorded> requests = new ArrayList<>();
     final Deque<Reply> replies = new ArrayDeque<>();
 
-    RecordingHttp reply(int status, String body, String etag) {
+    RecordingHttp reply(int status, String body, @Nullable String etag) {
       replies.add(new Reply(status, body, etag));
       return this;
     }
@@ -106,12 +108,12 @@ class HttpCedarClientTest {
     }
 
     @Override
-    public SSLContext sslContext() {
+    public @Nullable SSLContext sslContext() {
       return null;
     }
 
     @Override
-    public SSLParameters sslParameters() {
+    public @Nullable SSLParameters sslParameters() {
       return null;
     }
 
@@ -130,7 +132,7 @@ class HttpCedarClientTest {
       return Optional.empty();
     }
 
-    private static String bodyOf(HttpRequest request) throws IOException {
+    private static @Nullable String bodyOf(HttpRequest request) throws IOException {
       Optional<HttpRequest.BodyPublisher> publisher = request.bodyPublisher();
       if (publisher.isEmpty() || publisher.get().contentLength() == 0) {
         return null;
@@ -274,7 +276,7 @@ class HttpCedarClientTest {
     assertEquals(CONSTRAINT + "-next", client.createDraftSuccessor(CONSTRAINT, "1.1.0", FOLDER));
     Recorded command = http.requests.get(0);
     assertEquals("/command/create-draft-artifact", command.uri().getRawPath());
-    var body = new ObjectMapper().readTree(command.body());
+    var body = new ObjectMapper().readTree(Checks.present(command.body(), "the body of the command request"));
     assertEquals(CONSTRAINT, body.path("@id").asText());
     assertEquals("1.1.0", body.path("newVersion").asText());
     assertThrows(CedarCallException.class, () -> client.createDraftSuccessor(CONSTRAINT, "1.1.0", FOLDER));

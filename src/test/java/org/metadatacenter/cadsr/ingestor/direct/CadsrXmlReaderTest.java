@@ -6,6 +6,7 @@ import org.metadatacenter.cadsr.ingestor.direct.model.Finding;
 import org.metadatacenter.cadsr.ingestor.direct.source.CadsrXmlReader;
 import org.metadatacenter.cadsr.ingestor.direct.source.SourceCde;
 import org.metadatacenter.cadsr.ingestor.direct.source.SourcePermissibleValue;
+import org.metadatacenter.cadsr.ingestor.direct.source.SourceValueDomain;
 
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -44,9 +45,10 @@ class CadsrXmlReaderTest {
     assertEquals(List.of("Grade"), cde.alternateQuestions(), "Duplicate alternates collapse");
     assertEquals(List.of("CADSR-CATEGORY-ID/SYNTH_V1/9000001_V1/9000002_V1"), cde.categoryIds());
     assertEquals("export.xml#1", cde.sourceRef());
-    assertEquals("8600001", cde.valueDomain().publicId());
-    assertEquals("3", cde.valueDomain().version());
-    List<SourcePermissibleValue> values = cde.valueDomain().permissibleValues();
+    SourceValueDomain domain = Checks.present(cde.valueDomain(), "the value domain of the data element");
+    assertEquals("8600001", domain.publicId());
+    assertEquals("3", domain.version());
+    List<SourcePermissibleValue> values = domain.permissibleValues();
     assertEquals("01", values.get(0).code(), "Leading zeros are kept");
     assertEquals(" 2 ", values.get(1).code(), "The code is kept exactly, including surrounding spaces");
     assertEquals("Grade 2", values.get(1).meaning());
@@ -63,9 +65,10 @@ class CadsrXmlReaderTest {
     assertNull(cde.preferredQuestion());
     assertTrue(cde.alternateQuestions().isEmpty());
     assertTrue(cde.categoryIds().isEmpty());
-    assertNull(cde.valueDomain().unitOfMeasure());
-    assertNull(cde.valueDomain().maximumLength());
-    assertTrue(cde.valueDomain().permissibleValues().isEmpty());
+    SourceValueDomain domain = Checks.present(cde.valueDomain(), "the value domain of the data element");
+    assertNull(domain.unitOfMeasure());
+    assertNull(domain.maximumLength());
+    assertTrue(domain.permissibleValues().isEmpty());
   }
 
   @Test
@@ -86,7 +89,8 @@ class CadsrXmlReaderTest {
         .domain(Synthetic.enumerated("8600004", "1").pv("A\u0002", "Bad code", "6600004")).xml());
     CadsrXmlReader.ReadResult read = CadsrXmlReader.readXml("export.xml", xml);
     assertEquals("Bad�name", read.cdes().get(0).longName());
-    assertEquals("A�", read.cdes().get(0).valueDomain().permissibleValues().get(0).code());
+    assertEquals("A�", Checks.present(read.cdes().get(0).valueDomain(), "the value domain of the data element")
+        .permissibleValues().get(0).code());
     assertEquals(2, read.files().get(0).replacedCharacters());
     assertTrue(has(read.findings(), "invalid-xml-characters-replaced"));
   }

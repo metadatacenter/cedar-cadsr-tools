@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.metadatacenter.cadsr.ingestor.direct.ApplierTest.FIELDS;
 import static org.metadatacenter.cadsr.ingestor.direct.ApplierTest.apply;
 import static org.metadatacenter.cadsr.ingestor.direct.ApplierTest.cedar;
+import static org.metadatacenter.cadsr.ingestor.direct.ApplierTest.domain;
 import static org.metadatacenter.cadsr.ingestor.direct.ApplierTest.field;
 import static org.metadatacenter.cadsr.ingestor.direct.ApplierTest.fieldFor;
 import static org.metadatacenter.cadsr.ingestor.direct.ApplierTest.plan;
@@ -70,8 +71,9 @@ class CollisionRebindingTest {
     assertEquals(FieldAction.RETAIN, field.action, plan.toJson().toPrettyString());
     assertEquals(REVIEW, field.reasonCode);
     assertEquals(fieldId, field.existingId);
-    assertTrue(field.reasonDetail.contains(fieldId), field.reasonDetail);
-    assertTrue(field.reasonDetail.contains(DOMAIN_ID), field.reasonDetail);
+    String detail = Checks.present(field.reasonDetail, "the reason the field is retained for review");
+    assertTrue(detail.contains(fieldId), detail);
+    assertTrue(detail.contains(DOMAIN_ID), detail);
     assertTrue(plan.findings.stream().anyMatch(f -> f.code().equals(REVIEW)
         && f.subject().equals("cde:" + cde + "v1") && f.severity() == Finding.Severity.ERROR));
   }
@@ -92,7 +94,7 @@ class CollisionRebindingTest {
     String xml = export(Synthetic.cde("7900001", "1").domain(colliding("1")));
 
     ImportPlan first = plan(cedar, ledger, xml);
-    ImportPlan.DomainPlan domain = first.domain(new DomainKey(DOMAIN_ID, "1"));
+    ImportPlan.DomainPlan domain = domain(first, new DomainKey(DOMAIN_ID, "1"));
     assertEquals(DomainState.MAPPED, domain.state, first.toJson().toPrettyString());
     assertTrue(domain.mapping.hasCodeCollisions());
     assertEquals(DomainAction.CREATE, domain.action);
@@ -101,7 +103,7 @@ class CollisionRebindingTest {
 
     long writes = cedar.writes();
     ImportPlan replay = plan(cedar, ledger, xml, WIDENING);
-    assertEquals(DomainAction.REUSE, replay.domain(new DomainKey(DOMAIN_ID, "1")).action);
+    assertEquals(DomainAction.REUSE, domain(replay, new DomainKey(DOMAIN_ID, "1")).action);
     assertEquals(FieldAction.ALREADY_BOUND, field(replay, "7900001", "1").action);
     assertEquals(0, replay.pendingWrites(), replay.toJson().toPrettyString());
     assertFalse(replay.findings.stream().anyMatch(f -> f.code().equals(REVIEW)));
@@ -147,7 +149,7 @@ class CollisionRebindingTest {
 
     String xml = export(own, Synthetic.cde("7900004", "1").domain(colliding("1")));
     ImportPlan plan = plan(cedar, ledger, xml, WIDENING);
-    assertEquals(DomainAction.REUSE, plan.domain(new DomainKey(DOMAIN_ID, "1")).action);
+    assertEquals(DomainAction.REUSE, domain(plan, new DomainKey(DOMAIN_ID, "1")).action);
     assertRetainedForReview(plan, "7900003", created.fieldId());
     assertRetainedForReview(plan, "7900004", unknownId);
     assertEquals(0, plan.pendingWrites(), plan.toJson().toPrettyString());
@@ -220,7 +222,7 @@ class CollisionRebindingTest {
 
     String changed = export(Synthetic.cde("7900031", "1").domain(colliding("2")));
     ImportPlan plan = plan(cedar, ledger, changed, WIDENING);
-    assertEquals(DomainAction.REVISE, plan.domain(new DomainKey(DOMAIN_ID, "2")).action);
+    assertEquals(DomainAction.REVISE, domain(plan, new DomainKey(DOMAIN_ID, "2")).action);
     assertRetainedForReview(plan, "7900031", boundId);
     assertEquals(0, apply(cedar, ledger, plan).failures());
     assertEquals(1, cedar.fieldCount());
@@ -239,9 +241,10 @@ class CollisionRebindingTest {
     ObjectNode before = stored.deepCopy();
 
     ImportPlan plan = plan(cedar, ledger, xml, WIDENING);
-    assertEquals(DomainAction.REUSE, plan.domain(new DomainKey(DOMAIN_ID, "1")).action);
+    assertEquals(DomainAction.REUSE, domain(plan, new DomainKey(DOMAIN_ID, "1")).action);
     assertRetainedForReview(plan, "7900041", fieldId);
-    assertTrue(field(plan, "7900041", "1").reasonDetail.contains("effective rules"));
+    assertTrue(Checks.present(field(plan, "7900041", "1").reasonDetail, "the reason the field is retained")
+        .contains("effective rules"));
     assertTrue(plan.findings.stream().anyMatch(f -> f.code().equals("bound-rules-differ")),
         "Reconciliation still sees the drift");
     long writes = cedar.writes();
@@ -255,7 +258,7 @@ class CollisionRebindingTest {
     FakeCedar cedar = cedar();
     Ledger ledger = Ledger.inMemory();
     ImportPlan plan = plan(cedar, ledger, export(Synthetic.cde("7900051", "1").domain(plain("1"))));
-    assertFalse(plan.domain(new DomainKey(DOMAIN_ID, "1")).mapping.hasCodeCollisions());
+    assertFalse(domain(plan, new DomainKey(DOMAIN_ID, "1")).mapping.hasCodeCollisions());
     assertEquals(FieldAction.CREATE_BOUND, field(plan, "7900051", "1").action);
     Applier.Result result = apply(cedar, ledger, plan);
     assertEquals(0, result.failures(), result.report().toPrettyString());
@@ -272,13 +275,13 @@ class CollisionRebindingTest {
     var saved = Ledger.open(file);
     var previous = saved.domain(key).orElseThrow();
     assertTrue(saved.hasCodeHistory(previous.constraintId()));
-    assertEquals(DomainAction.REUSE, plan(cedar, saved, xml).domain(key).action);
+    assertEquals(DomainAction.REUSE, domain(plan(cedar, saved, xml), key).action);
 
     for (String changed : java.util.List.of(xml.replace("6900002", "6900999"),
         export(Synthetic.cde("7900061", "1").domain(plain("1"))))) {
       var refused = plan(cedar, saved, changed, WIDENING);
-      assertEquals("same-version-code-history-changed", refused.domain(key).reasonCode);
-      assertEquals(previous.ruleDigest(), refused.domain(key).mapping.ruleDigest());
+      assertEquals("same-version-code-history-changed", domain(refused, key).reasonCode);
+      assertEquals(previous.ruleDigest(), domain(refused, key).mapping.ruleDigest());
       assertEquals(FieldAction.RETAIN, field(refused, "7900061", "1").action);
       assertEquals(0, refused.pendingWrites());
       assertFalse(refused.crosswalk().path("domains").has(key.asString()));
@@ -294,7 +297,7 @@ class CollisionRebindingTest {
     String original = export(Synthetic.cde("7900062", "1").domain(plain("1")));
     assertEquals(0, apply(cedar, ledger, plan(cedar, ledger, original)).failures());
     var next = plan(cedar, ledger, export(Synthetic.cde("7900062", "1").domain(colliding("1"))));
-    assertEquals("same-version-code-history-changed", next.domain(new DomainKey(DOMAIN_ID, "1")).reasonCode);
+    assertEquals("same-version-code-history-changed", domain(next, new DomainKey(DOMAIN_ID, "1")).reasonCode);
     assertEquals(0, next.pendingWrites());
   }
 
@@ -306,7 +309,7 @@ class CollisionRebindingTest {
     var recovered = Ledger.inMemory();
     assertEquals(0, apply(cedar, recovered, plan(cedar, recovered, xml)).writes());
     var next = plan(cedar, recovered, xml.replace("6900002", "6900999"));
-    assertEquals("same-version-code-history-changed", next.domain(new DomainKey(DOMAIN_ID, "1")).reasonCode);
+    assertEquals("same-version-code-history-changed", domain(next, new DomainKey(DOMAIN_ID, "1")).reasonCode);
     assertEquals(0, next.pendingWrites());
   }
 

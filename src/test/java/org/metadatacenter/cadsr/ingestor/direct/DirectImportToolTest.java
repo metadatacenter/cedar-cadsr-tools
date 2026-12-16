@@ -35,6 +35,13 @@ class DirectImportToolTest {
     }, new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8));
   }
 
+  /** Runs the tool where it must not connect to CEDAR, so any connection fails the test. */
+  private int run(String... args) {
+    return DirectImportTool.run(args, ENV, (url, key, timeout) -> {
+      throw new AssertionError("The run must not connect to CEDAR, but it connected to " + url);
+    }, new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8));
+  }
+
   private static String[] live(Path source, Path work, String mode, String... extra) {
     List<String> args = new ArrayList<>(List.of("--source", source.toString(), "--work-dir", work.toString(),
         "--mode", mode, "--resource-server-url", "https://resource.example.org", "--apikey-env", "TEST_CEDAR_KEY",
@@ -58,9 +65,9 @@ class DirectImportToolTest {
     Path source = export(dir);
     Path work = dir.resolve("work");
     String[] args = {"--source", source.toString(), "--work-dir", work.toString(), "--offline"};
-    assertEquals(DirectImportTool.OK, run(null, args));
+    assertEquals(DirectImportTool.OK, run(args));
     String first = Files.readString(work.resolve("plan.json"));
-    assertEquals(DirectImportTool.OK, run(null, args));
+    assertEquals(DirectImportTool.OK, run(args));
     assertEquals(first, Files.readString(work.resolve("plan.json")));
     JsonNode plan = MAPPER.readTree(first);
     assertFalse(plan.at("/inventory/live").asBoolean());
@@ -68,7 +75,7 @@ class DirectImportToolTest {
     assertTrue(Files.exists(work.resolve("crosswalk.json")));
     assertFalse(Files.exists(work.resolve("ledger.json")), "An offline dry run writes no ledger");
 
-    assertEquals(DirectImportTool.USAGE, run(null, "--source", source.toString(), "--work-dir", work.toString(),
+    assertEquals(DirectImportTool.USAGE, run("--source", source.toString(), "--work-dir", work.toString(),
         "--offline", "--mode", "apply"));
   }
 
@@ -121,10 +128,10 @@ class DirectImportToolTest {
   void missingSettingsAreUsageErrors(@TempDir Path dir) throws Exception {
     Path source = export(dir);
     Path work = dir.resolve("work");
-    assertEquals(DirectImportTool.USAGE, run(null, "--work-dir", work.toString()));
-    assertEquals(DirectImportTool.USAGE, run(null, "--source", source.toString(), "--work-dir", work.toString(),
+    assertEquals(DirectImportTool.USAGE, run("--work-dir", work.toString()));
+    assertEquals(DirectImportTool.USAGE, run("--source", source.toString(), "--work-dir", work.toString(),
         "--mode", "import"));
-    assertEquals(DirectImportTool.USAGE, run(null, "--source", source.toString(), "--work-dir", work.toString(),
+    assertEquals(DirectImportTool.USAGE, run("--source", source.toString(), "--work-dir", work.toString(),
         "--resource-server-url", "https://resource.example.org", "--constraint-folder", "c", "--field-folder", "f",
         "--apikey-env", "UNSET_VARIABLE"));
   }

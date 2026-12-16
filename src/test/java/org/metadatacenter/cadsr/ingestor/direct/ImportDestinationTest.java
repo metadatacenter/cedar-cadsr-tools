@@ -1,5 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -23,6 +25,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("integration")
 class ImportDestinationTest {
+
+  /** A stored body for inventory records whose content these tests do not inspect. */
+  private static final JsonNode EMPTY_BODY = JsonNodeFactory.instance.objectNode();
+
   @Test void bindsThePlanToTheReviewedFoldersEvenWhenBothAreEmpty() throws Exception {
     var client = new FakeCedar();
     var ledger = Ledger.inMemory();
@@ -52,10 +58,10 @@ class ImportDestinationTest {
   }
 
   @Test void neverPicksAnArbitraryRevisionFromAmbiguousHistory() {
-    var base = new Inventory.FieldRecord("a", "10", "1.0.0", "bibo:published", null, null);
-    var next = new Inventory.FieldRecord("b", "10", "1.1.0", "bibo:published", "a", null);
-    var fork = new Inventory.FieldRecord("c", "10", "1.1.0", "bibo:draft", "a", null);
-    var cycle = new Inventory.FieldRecord("a", "10", "1.0.0", "bibo:published", "b", null);
+    var base = new Inventory.FieldRecord("a", "10", "1.0.0", "bibo:published", null, EMPTY_BODY);
+    var next = new Inventory.FieldRecord("b", "10", "1.1.0", "bibo:published", "a", EMPTY_BODY);
+    var fork = new Inventory.FieldRecord("c", "10", "1.1.0", "bibo:draft", "a", EMPTY_BODY);
+    var cycle = new Inventory.FieldRecord("a", "10", "1.0.0", "bibo:published", "b", EMPTY_BODY);
     var normal = Inventory.of(List.of(), List.of(next, base), java.util.Map.of());
     assertEquals(next, normal.head(base));
     var ambiguous = Inventory.of(List.of(), List.of(fork, base, next), java.util.Map.of());
@@ -78,7 +84,8 @@ class ImportDestinationTest {
     var page = new AtomicReference<String>();
     server.createContext("/", exchange -> {
       boolean next = exchange.getRequestURI().getQuery().contains("offset=1&");
-      byte[] bytes = (next ? "{\"totalCount\":2,\"resources\":[{\"@id\":\"two\"}]}" : page.get())
+      byte[] bytes = (next ? "{\"totalCount\":2,\"resources\":[{\"@id\":\"two\"}]}"
+          : Checks.present(page.get(), "the first inventory page the test serves"))
           .getBytes(StandardCharsets.UTF_8);
       exchange.sendResponseHeaders(200, bytes.length);
       try (var output = exchange.getResponseBody()) {

@@ -2,6 +2,7 @@ package org.metadatacenter.cadsr.ingestor.direct;
 
 import org.junit.jupiter.api.Test;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.ImportOptions;
+import org.metadatacenter.cadsr.ingestor.direct.plan.ImportPlan;
 import org.metadatacenter.cadsr.ingestor.direct.plan.Inventory;
 import org.metadatacenter.cadsr.ingestor.direct.plan.Planner;
 import org.metadatacenter.cadsr.ingestor.direct.source.CadsrXmlReader;
@@ -17,6 +18,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CatalogExampleTest {
+  private static ImportPlan.FieldPlan field(ImportPlan plan, String publicId, String version) {
+    return Checks.present(plan.field(publicId, version), "the field plan for " + publicId + "v" + version);
+  }
+
   @Test void plansTheCheckedInCdeExportWithoutTurningDraftsIntoFields() throws Exception {
     var file = Path.of("src/main/resources/xml/examples/cdes/xml_cde_201510293457_1_UTF8_short.xml");
     var source = CadsrXmlReader.read(List.of(file));
@@ -26,7 +31,7 @@ class CatalogExampleTest {
     assertEquals(3, plan.statistics.at("/domainKinds/NUMERIC").asInt());
     assertEquals(4, plan.statistics.at("/fieldActions/CREATE_BOUND").asInt());
     assertEquals(1, plan.statistics.at("/fieldActions/UNCONVERTED").asInt());
-    assertEquals("unsupported-workflow-status", plan.field("3265511", "1").reasonCode);
+    assertEquals("unsupported-workflow-status", field(plan, "3265511", "1").reasonCode);
     assertEquals(3, plan.statistics.at("/findingsByCode/WARNING length-not-enforced-for-number").asInt());
   }
 
@@ -44,7 +49,7 @@ class CatalogExampleTest {
     assertTrue(plan.statistics.at("/findingsByCode/ERROR domain-not-published:temporal-binding-unsupported")
         .isMissingNode());
     assertEquals(1, plan.statistics.at("/findingsByCode/ERROR domain-not-published:temporal-datatype-ambiguous").asInt());
-    assertEquals("temporal-field", plan.field("2001826", "3").fieldType);
+    assertEquals("temporal-field", field(plan, "2001826", "3").fieldType);
     assertEquals(2, plan.statistics.at("/findingsByCode/ERROR domain-not-published:boolean-binding-unsupported").asInt());
     assertEquals(3, plan.statistics.at("/findingsByCode/ERROR unsupported-workflow-status").asInt());
 
@@ -60,16 +65,18 @@ class CatalogExampleTest {
     assertEquals("xsd:time", time.at("/_valueConstraints/temporalType").asText());
     assertEquals("minute", time.at("/_ui/temporalGranularity").asText());
     assertEquals("24h", time.at("/_ui/inputTimeFormat").asText());
-    assertEquals("unsupported-workflow-status", plan.field("2626966", "1").reasonCode);
+    assertEquals("unsupported-workflow-status", field(plan, "2626966", "1").reasonCode);
 
     var crosswalk = plan.crosswalk().path("domains");
     int answers = 0;
     for (var cde : source.cdes()) {
-      var field = plan.field(cde.publicId(), cde.version());
+      var field = field(plan, cde.publicId(), cde.version());
       if (!"controlled-term-field".equals(field.fieldType)) continue;
-      Set<String> codes = cde.valueDomain().permissibleValues().stream()
+      Set<String> codes = Checks.present(cde.valueDomain(), "the value domain of " + cde.publicId())
+          .permissibleValues().stream()
           .map(row -> row.code()).collect(Collectors.toSet());
-      var entries = crosswalk.path(field.domainKey.asString()).path("entries");
+      var domainKey = Checks.present(field.domainKey, "the value domain key of " + cde.publicId());
+      var entries = crosswalk.path(domainKey.asString()).path("entries");
       var imported = new HashSet<String>();
       entries.forEach(entry -> imported.add(entry.path("code").asText()));
       assertEquals(codes, imported, cde.publicId());

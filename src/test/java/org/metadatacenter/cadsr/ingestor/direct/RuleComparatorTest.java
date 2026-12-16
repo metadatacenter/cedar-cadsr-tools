@@ -40,7 +40,7 @@ class RuleComparatorTest {
   @Test void numericTypeUnitsScaleAndBoundsMustAgreeAfterBinding() {
     var number = map(Synthetic.nonEnumerated("8300001", "1", "NUMBER")
         .range("0", "100").unit("mg").decimals("2"));
-    var current = rules().put("numberType", number.rules().path("datatype").asText())
+    var current = rules().put("numberType", DomainMapperTest.rules(number).path("datatype").asText())
         .put("minValue", "0.00").put("maxValue", 100).put("unitOfMeasure", "mg").put("decimalPlace", 2);
     assertEquals(SAME, compare(current, number).verdict());
     assertTrue(verifyProjection(current, number).isEmpty());
@@ -91,7 +91,7 @@ class RuleComparatorTest {
   @Test void temporalBindingsProveTheExactProjectedTypeForEachDatatype() {
     for (var datatype : List.of("DATE", "TIME", "DATETIME")) {
       var temporal = map(Synthetic.nonEnumerated("8600101", "1", datatype));
-      var type = temporal.rules().path("datatype").asText();
+      var type = DomainMapperTest.rules(temporal).path("datatype").asText();
       var stored = rules().put("requiredValue", true).put("temporalType", type);
       assertTrue(verifyProjection(stored, temporal).isEmpty(), datatype);
       assertEquals(SAME, compare(stored, temporal).verdict());

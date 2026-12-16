@@ -11,6 +11,8 @@ import org.metadatacenter.cadsr.ingestor.direct.plan.Planner;
 import org.metadatacenter.cadsr.ingestor.direct.source.CadsrXmlReader;
 import org.metadatacenter.cadsr.ingestor.direct.state.Ledger;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -29,13 +31,14 @@ class CodeCollisionTest {
 
   private static DomainMapping fromXml(String xml) {
     var source = CadsrXmlReader.readXml("file.xml", Synthetic.export(xml));
-    return new DomainMapper(ImportOptions.defaults()).map(source.cdes().get(0).valueDomain());
+    return new DomainMapper(ImportOptions.defaults()).map(Checks.present(source.cdes().get(0).valueDomain(),
+        "the value domain of the exported data element"));
   }
 
   private static void blocked(String decision, DomainMapping m) {
     assertEquals("ambiguous-code", m.reasonCode());
     assertTrue(m.hasCodeCollisions());
-    assertEquals(decision, m.source().at("/codeCollisions/0/decision").asText());
+    assertEquals(decision, source(m).at("/codeCollisions/0/decision").asText());
     assertTrue(m.entries().isEmpty());
     assertNull(m.rules());
   }
@@ -51,7 +54,7 @@ class CodeCollisionTest {
       assertEquals(1, answer.sourceOrder());
       assertFalse(answer.retired());
       assertTrue(answer.legacyValueIds().isEmpty());
-      var collision = m.source().at("/codeCollisions/0");
+      var collision = source(m).at("/codeCollisions/0");
       assertEquals("sole-current", collision.get("decision").asText());
       assertEquals(2, collision.get("rows").size());
       assertTrue(collision.at("/rows/0/retired").asBoolean());
@@ -72,7 +75,7 @@ class CodeCollisionTest {
     assertNull(answer.valueMeaningVersion());
     assertNull(answer.meaningDescription());
     assertTrue(answer.legacyValueIds().isEmpty());
-    assertEquals("shared-display", m.source().at("/codeCollisions/0/decision").asText());
+    assertEquals("shared-display", source(m).at("/codeCollisions/0/decision").asText());
     var other = map(start().pv("Y", "yes", "312", "1", "C11", null).pv("Y", "Yes", "311", "1", "C11", null));
     assertEquals("Yes", other.entries().get(0).label());
   }
@@ -90,7 +93,7 @@ class CodeCollisionTest {
   @Test void equalLabelsAloneAndPartialMappingsNeverJustifyCombiningMeanings() {
     String denied = "different-or-missing-concepts";
     blocked(denied, map(start().pv("Y", "Yes", "311").pv("Y", "Yes", "312")));
-    for (String concept : new String[]{null, "C11,C12", "C11:", "C11,C12,"}) {
+    for (@Nullable String concept : new @Nullable String[]{null, "C11,C12", "C11:", "C11,C12,"}) {
       blocked(denied, map(start().pv("Y", "Yes", "311", "1", concept, null)
           .pv("Y", "Yes", "312", "1", concept, null)));
     }
@@ -105,7 +108,7 @@ class CodeCollisionTest {
     var m = map(start().pv("1", "Unable", "311").pv("1", "Difficult", "312")
         .pv("2", "Old", "313", "1", "C13", "2022-01-01").pv("2", "New", "314").pv("3", "Ordinary", "315"));
     blocked("different-current-labels", m);
-    assertEquals("sole-current", m.source().at("/codeCollisions/1/decision").asText());
+    assertEquals("sole-current", source(m).at("/codeCollisions/1/decision").asText());
   }
 
   private static ImportPlan.DomainState state(Synthetic.Domain first, Synthetic.Domain second) {
@@ -113,7 +116,7 @@ class CodeCollisionTest {
         Synthetic.cde("7110012", "1").domain(second).xml());
     var plan = new Planner(ImportOptions.defaults()).plan(CadsrXmlReader.readXml("file.xml", xml),
         Inventory.offline(), Ledger.inMemory());
-    return plan.domain(new DomainKey(VD, "1")).state;
+    return ApplierTest.domain(plan, new DomainKey(VD, "1")).state;
   }
 
   @Test void duplicateDomainRecordsMustAgreeOnHistoryEvenWhenThePublicRulesMatch() {

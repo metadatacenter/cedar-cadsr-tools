@@ -65,6 +65,10 @@ class ApplierTest {
         .findFirst().orElseThrow();
   }
 
+  static ImportPlan.DomainPlan domain(ImportPlan plan, DomainKey key) {
+    return Checks.present(plan.domain(key), "the plan for value domain " + key.asString());
+  }
+
   static ObjectNode fieldFor(FakeCedar cedar, String identifier, String version) {
     return cedar.fields().values().stream()
         .filter(f -> identifier.equals(f.path("schema:identifier").asText())
@@ -93,8 +97,8 @@ class ApplierTest {
     FakeCedar cedar = cedar();
     Ledger ledger = Ledger.inMemory();
     ImportPlan first = plan(cedar, ledger, sharedExport());
-    assertEquals(DomainAction.CREATE, first.domain(new DomainKey("8500001", "1")).action);
-    assertEquals(List.of("7500001v1", "7500002v1"), first.domain(new DomainKey("8500001", "1")).usedBy);
+    assertEquals(DomainAction.CREATE, domain(first, new DomainKey("8500001", "1")).action);
+    assertEquals(List.of("7500001v1", "7500002v1"), domain(first, new DomainKey("8500001", "1")).usedBy);
     assertEquals(1, first.statistics.path("sharedDomains").asInt());
 
     Applier.Result result = apply(cedar, ledger, first);
@@ -158,7 +162,7 @@ class ApplierTest {
     assertEquals(0, cedar.fieldCount());
 
     ImportPlan retry = plan(cedar, ledger, xml);
-    assertEquals(DomainAction.REUSE, retry.domain(new DomainKey("8500001", "1")).action);
+    assertEquals(DomainAction.REUSE, domain(retry, new DomainKey("8500001", "1")).action);
     assertEquals(FieldAction.CREATE_BOUND, field(retry, "7500021", "1").action);
     assertEquals(0, apply(cedar, ledger, retry).failures());
     assertEquals(1, cedar.constraintCount(), "The retry must not publish a second definition");
@@ -175,7 +179,7 @@ class ApplierTest {
 
     Ledger lost = Ledger.inMemory();
     ImportPlan recovered = plan(cedar, lost, xml);
-    ImportPlan.DomainPlan domain = recovered.domain(new DomainKey("8500001", "1"));
+    ImportPlan.DomainPlan domain = domain(recovered, new DomainKey("8500001", "1"));
     assertEquals(DomainAction.REUSE, domain.action);
     assertTrue(domain.recovered);
     assertEquals(FieldAction.ALREADY_BOUND, field(recovered, "7500031", "1").action);
@@ -194,12 +198,13 @@ class ApplierTest {
 
     Ledger lost = Ledger.inMemory();
     ImportPlan resume = plan(cedar, lost, xml);
-    ImportPlan.DomainPlan domain = resume.domain(new DomainKey("8500001", "1"));
+    ImportPlan.DomainPlan domain = domain(resume, new DomainKey("8500001", "1"));
     assertEquals(DomainAction.PUBLISH_DRAFT, domain.action);
     assertTrue(domain.recovered);
     assertEquals(0, apply(cedar, lost, resume).failures());
     assertEquals(1, cedar.constraintCount());
-    assertEquals("bibo:published", cedar.constraint(domain.draftId).path("bibo:status").asText());
+    String draftId = Checks.present(domain.draftId, "the draft of the interrupted publication");
+    assertEquals("bibo:published", cedar.constraint(draftId).path("bibo:status").asText());
   }
 
   @Test
@@ -275,7 +280,7 @@ class ApplierTest {
 
     String v2 = Synthetic.cde("7500081", "2").domain(smoking("2").pv("04", "Unknown", "6510004")).xml();
     ImportPlan plan = plan(cedar, ledger, Synthetic.export(v1, v2));
-    ImportPlan.DomainPlan revision = plan.domain(new DomainKey("8500001", "2"));
+    ImportPlan.DomainPlan revision = domain(plan, new DomainKey("8500001", "2"));
     assertEquals(DomainAction.REVISE, revision.action);
     assertEquals(firstRevision, revision.predecessorId);
     assertEquals("1.1.0", revision.newVersion);
@@ -300,7 +305,7 @@ class ApplierTest {
     String changed = Synthetic.export(Synthetic.cde("7500092", "1")
         .domain(smoking("1").pv("09", "Refused", "6510009")).xml());
     ImportPlan plan = plan(cedar, ledger, changed);
-    ImportPlan.DomainPlan domain = plan.domain(new DomainKey("8500001", "1"));
+    ImportPlan.DomainPlan domain = domain(plan, new DomainKey("8500001", "1"));
     assertEquals(ImportPlan.DomainState.CONFLICT, domain.state);
     assertEquals("same-version-body-changed", domain.reasonCode);
     assertEquals(FieldAction.UNCONVERTED, field(plan, "7500092", "1").action);
@@ -552,8 +557,9 @@ class ApplierTest {
   @Test
   void theServerContractRefusesMixedRulesWrongFamiliesAndExtraTemporalRules() throws Exception {
     FakeCedar cedar = cedar();
-    String id = cedar.createValueConstraint(CONSTRAINTS,
-        "type: \"value-constraint\"\nname: \"D\"\ndescription: \"D\"\ndatatype: \"xsd:date\"\n").id();
+    String id = Checks.present(cedar.createValueConstraint(CONSTRAINTS,
+        "type: \"value-constraint\"\nname: \"D\"\ndescription: \"D\"\ndatatype: \"xsd:date\"\n").id(),
+        "the identifier of the created value constraint");
     cedar.publishValueConstraint(id, "1.0.0", cedar.getValueConstraint(id).etag());
     String reference = "constraint:\n  id: \"" + id + "\"\n  version: \"1.0.0\"\n";
     assertRefused(() -> cedar.createField(FIELDS, "type: \"temporal-field\"\nname: \"F\"\n" + reference));

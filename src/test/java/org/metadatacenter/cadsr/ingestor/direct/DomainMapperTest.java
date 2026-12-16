@@ -1,6 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.CodeIris;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.DomainMapper;
@@ -31,7 +32,8 @@ class DomainMapperTest {
 
   static SourceValueDomain domain(Synthetic.Domain domain) {
     String xml = Synthetic.export(Synthetic.cde("7000001", "1").domain(domain).xml());
-    return CadsrXmlReader.readXml("synthetic.xml", xml).cdes().get(0).valueDomain();
+    return Checks.present(CadsrXmlReader.readXml("synthetic.xml", xml).cdes().get(0).valueDomain(),
+        "the value domain of the synthetic data element");
   }
 
   static DomainMapping map(Synthetic.Domain domain) {
@@ -40,6 +42,22 @@ class DomainMapperTest {
 
   static List<String> codes(DomainMapping mapping) {
     return mapping.entries().stream().filter(CodedEntry::member).map(CodedEntry::code).toList();
+  }
+
+  static JsonNode rules(DomainMapping mapping) {
+    return Checks.present(mapping.rules(), "the rules of the mapping");
+  }
+
+  static JsonNode fieldUi(DomainMapping mapping) {
+    return Checks.present(mapping.fieldUi(), "the field presentation of the mapping");
+  }
+
+  static JsonNode source(DomainMapping mapping) {
+    return Checks.present(mapping.source(), "the source summary of the mapping");
+  }
+
+  static ConstraintKind kind(DomainMapping mapping) {
+    return Checks.present(mapping.kind(), "the constraint kind of the mapping");
   }
 
   static Set<String> findingCodes(DomainMapping mapping) {
@@ -58,8 +76,8 @@ class DomainMapperTest {
     for (CodedEntry entry : mapping.entries()) {
       assertEquals(entry.code(), CodeIris.code(OPTIONS.codeNamespace(), "8100001", entry.iri()));
     }
-    JsonNode values = mapping.rules().get("values");
-    assertEquals("iri", mapping.rules().get("datatype").asText());
+    JsonNode values = rules(mapping).get("values");
+    assertEquals("iri", rules(mapping).get("datatype").asText());
     assertEquals(3, values.size());
     assertEquals("LOCAL", values.get(0).get("sourceAcronym").asText());
     assertEquals("value", values.get(0).get("termType").asText());
@@ -161,7 +179,7 @@ class DomainMapperTest {
     }
     DomainMapping mapping = map(source);
     assertTrue(mapping.isMapped());
-    assertEquals(1500, mapping.rules().get("values").size());
+    assertEquals(1500, rules(mapping).get("values").size());
     assertEquals("0000", mapping.entries().get(0).code());
     assertTrue(findingCodes(mapping).contains("large-list"));
   }
@@ -181,9 +199,9 @@ class DomainMapperTest {
     DomainMapping mapping = map(Synthetic.nonEnumerated("8200001", "1", "CHARACTER").lengths("2", "35"));
     assertTrue(mapping.isMapped());
     assertEquals(ConstraintKind.STRING, mapping.kind());
-    assertEquals("xsd:string", mapping.rules().get("datatype").asText());
-    assertEquals(2, mapping.rules().get("minLength").asInt());
-    assertEquals(35, mapping.rules().get("maxLength").asInt());
+    assertEquals("xsd:string", rules(mapping).get("datatype").asText());
+    assertEquals(2, rules(mapping).get("minLength").asInt());
+    assertEquals(35, rules(mapping).get("maxLength").asInt());
   }
 
   @Test
@@ -191,7 +209,7 @@ class DomainMapperTest {
     DomainMapping mapping = map(Synthetic.nonEnumerated("8200002", "1", "java.lang.String")
         .lengths(null, "11").displayFormat("999-99-9999"));
     assertTrue(mapping.isMapped());
-    assertFalse(mapping.rules().has("regex"));
+    assertFalse(rules(mapping).has("regex"));
     assertTrue(findingCodes(mapping).contains("display-format-not-enforced"));
   }
 
@@ -208,11 +226,11 @@ class DomainMapperTest {
         .range("0", "100.0").decimals("1").unit("%"));
     assertTrue(mapping.isMapped());
     assertEquals(ConstraintKind.NUMERIC, mapping.kind());
-    assertEquals("xsd:float", mapping.rules().get("datatype").asText());
-    assertEquals(0, new BigDecimal("0").compareTo(mapping.rules().get("minValue").decimalValue()));
-    assertEquals(0, new BigDecimal("100").compareTo(mapping.rules().get("maxValue").decimalValue()));
-    assertEquals(1, mapping.rules().get("decimalPlaces").asInt());
-    assertEquals("%", mapping.rules().get("unit").asText());
+    assertEquals("xsd:float", rules(mapping).get("datatype").asText());
+    assertEquals(0, new BigDecimal("0").compareTo(rules(mapping).get("minValue").decimalValue()));
+    assertEquals(0, new BigDecimal("100").compareTo(rules(mapping).get("maxValue").decimalValue()));
+    assertEquals(1, rules(mapping).get("decimalPlaces").asInt());
+    assertEquals("%", rules(mapping).get("unit").asText());
   }
 
   @Test
@@ -235,11 +253,11 @@ class DomainMapperTest {
   @Test
   void impliedBoundsFollowTheLegacyImporter() {
     DomainMapping octet = map(Synthetic.nonEnumerated("8300006", "1", "UMLOctetv1.0"));
-    assertEquals("xsd:int", octet.rules().get("datatype").asText());
-    assertEquals(0, octet.rules().get("minValue").asInt());
-    assertEquals(255, octet.rules().get("maxValue").asInt());
+    assertEquals("xsd:int", rules(octet).get("datatype").asText());
+    assertEquals(0, rules(octet).get("minValue").asInt());
+    assertEquals(255, rules(octet).get("maxValue").asInt());
     DomainMapping integer = map(Synthetic.nonEnumerated("8300007", "1", "java.lang.Integer").decimals("2"));
-    assertFalse(integer.rules().has("decimalPlaces"));
+    assertFalse(rules(integer).has("decimalPlaces"));
     assertTrue(findingCodes(integer).contains("decimal-places-ignored"));
   }
 
@@ -272,7 +290,7 @@ class DomainMapperTest {
   // ---------------------------------------------------------------------------------------------------------------
   // Temporal
 
-  private static DomainMapping temporal(String datatype, String displayFormat) {
+  private static DomainMapping temporal(String datatype, @Nullable String displayFormat) {
     return map(Synthetic.nonEnumerated("8600001", "1", datatype).displayFormat(displayFormat));
   }
 
@@ -284,22 +302,22 @@ class DomainMapperTest {
       DomainMapping mapping = temporal(datatype, null);
       assertTrue(mapping.isMapped(), datatype);
       assertEquals(ConstraintKind.TEMPORAL, mapping.kind());
-      assertEquals("temporal-field", mapping.kind().fieldType());
-      assertEquals(1, mapping.rules().size(), "Only the datatype: " + mapping.rules());
-      assertEquals(type, mapping.rules().get("datatype").asText());
-      assertEquals(datatype, mapping.source().get("datatype").asText(), "The source datatype stays in the report");
+      assertEquals("temporal-field", kind(mapping).fieldType());
+      assertEquals(1, rules(mapping).size(), "Only the datatype: " + mapping.rules());
+      assertEquals(type, rules(mapping).get("datatype").asText());
+      assertEquals(datatype, source(mapping).get("datatype").asText(), "The source datatype stays in the report");
       assertTrue(mapping.entries().isEmpty());
     });
   }
 
   @Test
   void aNewFieldsPresentationFollowsTheFullPrecisionOfItsType() {
-    JsonNode date = temporal("DATE", null).fieldUi();
+    JsonNode date = fieldUi(temporal("DATE", null));
     assertEquals("day", date.get("temporalGranularity").asText());
     assertFalse(date.has("inputTimeFormat"), "A date has no clock");
     assertFalse(date.has("timezoneEnabled"));
     for (String datatype : List.of("TIME", "DATETIME")) {
-      JsonNode ui = temporal(datatype, null).fieldUi();
+      JsonNode ui = fieldUi(temporal(datatype, null));
       assertEquals("second", ui.get("temporalGranularity").asText());
       assertEquals("24h", ui.get("inputTimeFormat").asText());
       assertFalse(ui.get("timezoneEnabled").asBoolean(true));
@@ -309,22 +327,22 @@ class DomainMapperTest {
   @Test
   void aDisplayFormatSelectsPresentationButNeverTheRules() {
     DomainMapping day = temporal("DATE", "MM/DD/YYYY");
-    assertEquals("day", day.fieldUi().get("temporalGranularity").asText());
+    assertEquals("day", fieldUi(day).get("temporalGranularity").asText());
     assertFalse(findingCodes(day).contains("temporal-precision-reduced"));
     assertTrue(findingCodes(day).contains("display-format-not-enforced"));
-    assertEquals("MM/DD/YYYY", day.source().get("displayFormat").asText());
+    assertEquals("MM/DD/YYYY", source(day).get("displayFormat").asText());
 
     DomainMapping year = temporal("DATE", "YYYY");
     assertTrue(year.isMapped());
-    assertEquals("year", year.fieldUi().get("temporalGranularity").asText());
+    assertEquals("year", fieldUi(year).get("temporalGranularity").asText());
     assertTrue(findingCodes(year).contains("temporal-precision-reduced"), "Reduced precision is reported");
-    assertEquals("xsd:date", year.rules().get("datatype").asText(), "The format never changes the datatype");
+    assertEquals("xsd:date", rules(year).get("datatype").asText(), "The format never changes the datatype");
 
     DomainMapping clock = temporal("TIME", "TIME (HR(24):MN)");
-    assertEquals("minute", clock.fieldUi().get("temporalGranularity").asText());
-    assertEquals("24h", clock.fieldUi().get("inputTimeFormat").asText());
+    assertEquals("minute", fieldUi(clock).get("temporalGranularity").asText());
+    assertEquals("24h", fieldUi(clock).get("inputTimeFormat").asText());
     assertTrue(findingCodes(clock).contains("temporal-precision-reduced"));
-    assertEquals("second", temporal("TIME", "hh:mm:ss").fieldUi().get("temporalGranularity").asText());
+    assertEquals("second", fieldUi(temporal("TIME", "hh:mm:ss")).get("temporalGranularity").asText());
 
     // Presentation is field-local, so it leaves the shared definition and its digest alone.
     assertEquals(temporal("DATE", null).ruleDigest(), year.ruleDigest());
@@ -353,7 +371,7 @@ class DomainMapperTest {
       assertEquals("temporal-display-format-unrecognized", temporal("TIME", format).reasonCode());
     }
     for (String format : List.of("DD/MON/YYYY", "YYYYMMDD")) {
-      assertEquals("day", temporal("DATE", format).fieldUi().get("temporalGranularity").asText());
+      assertEquals("day", fieldUi(temporal("DATE", format)).get("temporalGranularity").asText());
     }
   }
 
@@ -395,9 +413,9 @@ class DomainMapperTest {
         map(Synthetic.nonEnumerated("8600005", "1", "DATETIME").decimals("2")).reasonCode());
     DomainMapping lengths = map(Synthetic.nonEnumerated("8600006", "1", "DATE").lengths("1", "8"));
     assertTrue(lengths.isMapped());
-    assertEquals(1, lengths.rules().size());
+    assertEquals(1, rules(lengths).size());
     assertTrue(findingCodes(lengths).contains("length-not-enforced-for-temporal"));
-    assertEquals("8", lengths.source().get("maximumLength").asText());
+    assertEquals("8", source(lengths).get("maximumLength").asText());
   }
 
   @Test
@@ -409,7 +427,7 @@ class DomainMapperTest {
     assertNull(coded.fieldUi());
     DomainMapping sas = map(Synthetic.nonEnumerated("8600008", "1", "SAS Date"));
     assertEquals(ConstraintKind.NUMERIC, sas.kind());
-    assertEquals("xsd:int", sas.rules().get("datatype").asText());
+    assertEquals("xsd:int", rules(sas).get("datatype").asText());
     DomainMapping string = map(Synthetic.nonEnumerated("8600009", "1", "Date Alpha DVG"));
     assertEquals(ConstraintKind.STRING, string.kind());
     assertNull(string.source(), "Other kinds keep their earlier plan shape");

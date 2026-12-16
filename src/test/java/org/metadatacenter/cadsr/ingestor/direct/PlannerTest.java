@@ -14,6 +14,7 @@ import org.metadatacenter.cadsr.ingestor.direct.state.Ledger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.metadatacenter.cadsr.ingestor.direct.ApplierTest.domain;
 
 /** Offline planning: determinism, conflicts and the CDEs that are not converted. */
 class PlannerTest {
@@ -63,7 +64,7 @@ class PlannerTest {
     String other = Synthetic.cde("7700003", "1")
         .domain(ApplierTest.smoking("1").pv("09", "Refused", "6510009")).xml();
     ImportPlan plan = plan(Synthetic.export(a(), other));
-    ImportPlan.DomainPlan domain = plan.domain(new DomainKey("8500001", "1"));
+    ImportPlan.DomainPlan domain = domain(plan, new DomainKey("8500001", "1"));
     assertEquals(DomainState.CONFLICT, domain.state);
     assertEquals("conflicting-domain-records", domain.reasonCode);
     assertEquals(FieldAction.UNCONVERTED, field(plan, "7700001").action);
@@ -94,8 +95,8 @@ class PlannerTest {
   void aDomainMappedForTwoVersionsFormsOneSeries() {
     String v2 = Synthetic.cde("7700001", "2").domain(ApplierTest.smoking("2").pv("04", "Unknown", "6510004")).xml();
     ImportPlan plan = plan(Synthetic.export(a(), v2));
-    ImportPlan.DomainPlan first = plan.domain(new DomainKey("8500001", "1"));
-    ImportPlan.DomainPlan second = plan.domain(new DomainKey("8500001", "2"));
+    ImportPlan.DomainPlan first = domain(plan, new DomainKey("8500001", "1"));
+    ImportPlan.DomainPlan second = domain(plan, new DomainKey("8500001", "2"));
     assertEquals(ImportPlan.DomainAction.CREATE, first.action);
     assertEquals(ImportPlan.DomainAction.REVISE, second.action);
     assertEquals(first.key, second.predecessorKey);
@@ -113,14 +114,14 @@ class PlannerTest {
         .domain(Synthetic.nonEnumerated("8700011", "1", "DATE").displayFormat("YYYY")).xml());
     ImportPlan dayPlan = plan(day);
     ImportPlan yearPlan = plan(year);
-    ImportPlan.DomainPlan domain = dayPlan.domain(new DomainKey("8700011", "1"));
+    ImportPlan.DomainPlan domain = domain(dayPlan, new DomainKey("8700011", "1"));
     assertEquals(ImportPlan.DomainAction.CREATE, domain.action);
     assertEquals(FieldAction.CREATE_BOUND, field(dayPlan, "7700011").action);
     assertEquals("temporal-field", field(dayPlan, "7700011").fieldType);
     assertEquals("YYYY-MM-DD", dayPlan.toJson().at("/domains/0/source/displayFormat").asText());
     assertEquals("DATE", dayPlan.toJson().at("/domains/0/source/datatype").asText());
     assertEquals("year", yearPlan.toJson().at("/fields/0/fieldUi/temporalGranularity").asText());
-    assertEquals(domain.mapping.ruleDigest(), yearPlan.domain(new DomainKey("8700011", "1")).mapping.ruleDigest());
+    assertEquals(domain.mapping.ruleDigest(), domain(yearPlan, new DomainKey("8700011", "1")).mapping.ruleDigest());
     assertNotEquals(dayPlan.digest(), yearPlan.digest(), "The planned presentation is part of the reviewed plan");
   }
 

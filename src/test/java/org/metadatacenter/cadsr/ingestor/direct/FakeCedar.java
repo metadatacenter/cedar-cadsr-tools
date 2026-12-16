@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarCallException;
 import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarClient;
 
@@ -74,11 +75,11 @@ final class FakeCedar implements CedarClient {
   }
 
   ObjectNode constraint(String id) {
-    return constraints.get(id);
+    return Checks.present(constraints.get(id), "the stored value constraint " + id);
   }
 
   ObjectNode field(String id) {
-    return fields.get(id);
+    return Checks.present(fields.get(id), "the stored field " + id);
   }
 
   Map<String, ObjectNode> fields() {
@@ -119,7 +120,7 @@ final class FakeCedar implements CedarClient {
   String seedLegacyField(String folder, String identifier, String version, String status, ObjectNode valueConstraints,
                          String instanceKey, ObjectNode ui) {
     String id = seedLegacyField(folder, identifier, version, status, valueConstraints, instanceKey);
-    fields.get(id).set("_ui", ui);
+    field(id).set("_ui", ui);
     return id;
   }
 
@@ -203,7 +204,7 @@ final class FakeCedar implements CedarClient {
   }
 
   @Override
-  public Versioned replaceValueConstraint(String id, JsonNode body, String etag) throws CedarCallException {
+  public Versioned replaceValueConstraint(String id, JsonNode body, @Nullable String etag) throws CedarCallException {
     track("replaceConstraint");
     ObjectNode stored = require(constraints, id, "PUT");
     checkWritable(id, stored, etag, "PUT");
@@ -218,7 +219,8 @@ final class FakeCedar implements CedarClient {
   }
 
   @Override
-  public Versioned publishValueConstraint(String id, String newVersion, String etag) throws CedarCallException {
+  public Versioned publishValueConstraint(String id, String newVersion, @Nullable String etag)
+      throws CedarCallException {
     track("publishConstraint");
     ObjectNode stored = require(constraints, id, "PATCH");
     checkWritable(id, stored, etag, "PATCH");
@@ -283,7 +285,7 @@ final class FakeCedar implements CedarClient {
   }
 
   @Override
-  public Versioned replaceField(String id, JsonNode body, String etag) throws CedarCallException {
+  public Versioned replaceField(String id, JsonNode body, @Nullable String etag) throws CedarCallException {
     track("replaceField");
     ObjectNode stored = require(fields, id, "PUT");
     checkWritable(id, stored, etag, "PUT");
@@ -304,7 +306,7 @@ final class FakeCedar implements CedarClient {
   }
 
   @Override
-  public Versioned publishField(String id, String newVersion, String etag) throws CedarCallException {
+  public Versioned publishField(String id, String newVersion, @Nullable String etag) throws CedarCallException {
     track("publishField");
     ObjectNode stored = require(fields, id, "PATCH");
     checkWritable(id, stored, etag, "PATCH");
@@ -417,7 +419,8 @@ final class FakeCedar implements CedarClient {
     }
   }
 
-  private void checkWritable(String id, ObjectNode stored, String etag, String method) throws CedarCallException {
+  private void checkWritable(String id, ObjectNode stored, @Nullable String etag, String method)
+      throws CedarCallException {
     if ("bibo:published".equals(stored.path("bibo:status").asText())) {
       throw refuse(method, 400, "published revisions are immutable");
     }

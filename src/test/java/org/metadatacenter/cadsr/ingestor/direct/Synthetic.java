@@ -1,5 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -39,9 +41,9 @@ final class Synthetic {
     private String longName = "Synthetic question";
     private String definition = "A synthetic data element.";
     private String status = "RELEASED";
-    private String preferredQuestion;
+    private @Nullable String preferredQuestion;
     private final List<String> alternateQuestions = new ArrayList<>();
-    private Domain domain;
+    private @Nullable Domain domain;
     private boolean classified = true;
 
     Cde(String publicId, String version) {
@@ -142,13 +144,13 @@ final class Synthetic {
     private String datatype;
     private String longName;
     private String definition = "A synthetic value domain.";
-    private String unit;
-    private String displayFormat;
-    private String minLength;
-    private String maxLength;
-    private String decimalPlace;
-    private String minValue;
-    private String maxValue;
+    private @Nullable String unit;
+    private @Nullable String displayFormat;
+    private @Nullable String minLength;
+    private @Nullable String maxLength;
+    private @Nullable String decimalPlace;
+    private @Nullable String minValue;
+    private @Nullable String maxValue;
     private final List<String> values = new ArrayList<>();
 
     Domain(String publicId, String version, String type, String datatype) {
@@ -174,39 +176,40 @@ final class Synthetic {
       return this;
     }
 
-    Domain unit(String value) {
+    Domain unit(@Nullable String value) {
       unit = value;
       return this;
     }
 
-    Domain displayFormat(String value) {
+    Domain displayFormat(@Nullable String value) {
       displayFormat = value;
       return this;
     }
 
-    Domain lengths(String min, String max) {
+    Domain lengths(@Nullable String min, @Nullable String max) {
       minLength = min;
       maxLength = max;
       return this;
     }
 
-    Domain range(String min, String max) {
+    Domain range(@Nullable String min, @Nullable String max) {
       minValue = min;
       maxValue = max;
       return this;
     }
 
-    Domain decimals(String value) {
+    Domain decimals(@Nullable String value) {
       decimalPlace = value;
       return this;
     }
 
     /** A permissible value with a concept mapping to an invented concept code. */
-    Domain pv(String code, String meaning, String vmId) {
+    Domain pv(String code, @Nullable String meaning, String vmId) {
       return pv(code, meaning, vmId, "1", "C9" + vmId, null);
     }
 
-    Domain pv(String code, String meaning, String vmId, String vmVersion, String concepts, String endDate) {
+    Domain pv(String code, @Nullable String meaning, @Nullable String vmId, @Nullable String vmVersion,
+        @Nullable String concepts, @Nullable String endDate) {
       StringBuilder x = new StringBuilder("        <PermissibleValues_ITEM>\n");
       x.append("          <VALIDVALUE>").append(esc(code)).append("</VALIDVALUE>\n");
       x.append(optional("VALUEMEANING", meaning));
@@ -253,7 +256,7 @@ final class Synthetic {
     }
   }
 
-  private static String optional(String element, String value) {
+  private static String optional(String element, @Nullable String value) {
     return value == null ? "          <" + element + " NULL=\"TRUE\"/>\n"
         : "          <" + element + ">" + esc(value) + "</" + element + ">\n";
   }
