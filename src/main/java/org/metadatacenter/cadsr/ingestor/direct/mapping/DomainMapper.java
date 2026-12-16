@@ -33,8 +33,8 @@ import java.util.Set;
  * <p>String and numeric datatype classes follow the legacy importer's lists in {@link CadsrConstants}. A temporal
  * domain maps only when its caDSR datatype names a calendar date, a time of day or a date and time without doubt.
  * Ambiguous datatypes, durations and intervals are refused by default. One reviewed duration domain can opt in
- * to a string constraint. Boolean and URI domains are refused, because value-constraint bindings for those field types
- * are not yet defined. The bulk XML also names two scalar datatypes absent from the legacy lists.
+ * to native duration or a text constraint. Boolean and URI domains are refused because their bindings are not
+ * yet defined. The bulk XML also names two scalar datatypes absent from the legacy lists.
  */
 public final class DomainMapper {
 
@@ -148,7 +148,13 @@ public final class DomainMapper {
               + "temporal type represents it faithfully, so the domain is not converted.", findings);
     }
     if (DURATION_TEMPORAL.contains(datatype)) {
-      if (options.durationText() && acceptsDurationText(key, domain)) {
+      if (options.duration() && reviewedDuration(key, domain)) {
+        ObjectNode rules = F.objectNode().put("datatype", ConstraintKind.DURATION.fixedDatatype());
+        ObjectNode source = F.objectNode().put("datatype", datatype).put("durationProfile", "xsd:duration");
+        return new DomainMapping(key, DomainMapping.Status.MAPPED, ConstraintKind.DURATION, name, description,
+            rules, Canonical.ruleDigest(rules), List.of(), null, null, findings, null, source);
+      }
+      if (options.durationText() && reviewedDuration(key, domain)) {
         ObjectNode rules = F.objectNode().put("datatype", ConstraintKind.STRING.fixedDatatype())
             .put("regex", DURATION_TEXT);
         ObjectNode source = F.objectNode().put("datatype", datatype).put("durationProfile", "quantity-text-v1");
@@ -447,7 +453,7 @@ public final class DomainMapper {
   }
 
   // Guard the exact reviewed source revision. A fixed unit, mask, precision or range needs a separate mapping.
-  private static boolean acceptsDurationText(DomainKey key, SourceValueDomain domain) {
+  private static boolean reviewedDuration(DomainKey key, SourceValueDomain domain) {
     return key.equals(new DomainKey("2848092", "1")) && CadsrConstants.ISO21090PQTIMEV1.equals(domain.datatype())
         && domain.permissibleValues().isEmpty() && domain.unitOfMeasure() == null && domain.displayFormat() == null
         && domain.minimumLength() == null && domain.maximumLength() == null && domain.decimalPlace() == null
@@ -534,7 +540,7 @@ public final class DomainMapper {
   // Temporal
 
   /**
-   * Maps a domain whose datatype names one temporal type. The definition holds only that datatype. The display
+   * Maps a domain whose datatype names one temporal type. Legacy definitions hold only that datatype. The display
    * format selects the granularity of a new field when it states components of the same temporal type, is reported
    * when it states coarser precision, and refuses the domain when it belongs to another temporal type. Lengths are
    * reported. Ranges, units and decimal places block binding unless the clock already expresses that precision.
@@ -582,7 +588,8 @@ public final class DomainMapper {
         }
       }
       findings.add(Finding.warning("display-format-not-enforced", subject,
-          "Display format " + quote(displayFormat) + " is not enforced. It selects only the presentation of a new "
+          options.temporalRules() ? "The mask selects shared precision but is not enforced as a lexical format."
+              : "Display format " + quote(displayFormat) + " is not enforced. It selects only the presentation of a new "
               + "field."));
     }
     if (domain.minimumLength() != null || domain.maximumLength() != null) {
@@ -593,10 +600,11 @@ public final class DomainMapper {
     ObjectNode rules = F.objectNode();
     rules.put("datatype", temporalType);
     ObjectNode ui = F.objectNode();
-    ui.put(TemporalFields.UI_GRANULARITY, granularity);
+    if (options.temporalRules()) rules.put("granularity", granularity);
+    else ui.put(TemporalFields.UI_GRANULARITY, granularity);
     if (clock != null) {
       ui.put(TemporalFields.UI_TIME_FORMAT, clock);
-      ui.put(TemporalFields.UI_TIMEZONE, false);
+      (options.temporalRules() ? rules : ui).put(TemporalFields.UI_TIMEZONE, false);
     }
     ObjectNode source = F.objectNode();
     source.put("datatype", datatype);

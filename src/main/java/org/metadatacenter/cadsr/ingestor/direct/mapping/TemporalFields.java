@@ -3,6 +3,7 @@ package org.metadatacenter.cadsr.ingestor.direct.mapping;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cadsr.ingestor.cde.CadsrConstants;
+import org.metadatacenter.cadsr.ingestor.direct.model.ConstraintKind;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
 import org.metadatacenter.cadsr.ingestor.direct.source.SourceValueDomain;
 
@@ -12,11 +13,8 @@ import java.util.Map;
 /**
  * The field-local presentation of a temporal field and the classification of caDSR display formats that feeds it.
  *
- * <p>A temporal definition holds only its datatype. A CEDAR temporal field shows that datatype with a granularity
- * and, for times, a clock and a time-zone switch. These live in the field's {@code _ui} and never in the shared
- * definition, so two fields can present one definition differently. The importer never derives a datatype from
- * presentation. The datatype comes from the caDSR datatype alone, and the display format only selects the
- * granularity of a new field.
+ * <p>Legacy definitions leave precision and zone in the UI. Shared rules project both onto the field.
+ * The clock remains local in both profiles.
  *
  * <p>Display formats are classified by exact spelling. An unknown format prevents automatic binding because the
  * precision of the source is uncertain. No format is parsed or enforced as a rule.
@@ -49,7 +47,7 @@ public final class TemporalFields {
   private static final Map<String, List<String>> GRANULARITIES = Map.of(
       XSD_DATE, List.of(YEAR, MONTH, DAY),
       XSD_TIME, List.of(HOUR, MINUTE, SECOND, DECIMAL_SECOND),
-      XSD_DATETIME, List.of(HOUR, MINUTE, SECOND, DECIMAL_SECOND));
+      XSD_DATETIME, List.of(DAY, HOUR, MINUTE, SECOND, DECIMAL_SECOND));
 
   /** The granularity at which each temporal type carries a complete value. */
   private static final Map<String, String> FULL_PRECISION = Map.of(
@@ -97,14 +95,53 @@ public final class TemporalFields {
         && domain.minimumValue() == null && domain.maximumValue() == null && domain.permissibleValues().isEmpty();
   }
 
+  /** Detect conflicting copies before using either profile. Never coerce absent zones to false. */
+  public static @Nullable String profileProblem(JsonNode field, DomainMapping mapping) {
+    JsonNode rules = field.path("_valueConstraints");
+    JsonNode ui = field.path(UI);
+    for (String key : List.of(UI_GRANULARITY, UI_TIMEZONE)) {
+      if (rules.has(key) && ui.has(key) && !rules.path(key).equals(ui.path(key))) {
+        return "Conflicting _valueConstraints." + key + " and _ui." + key + ".";
+      }
+    }
+    if (mapping.mappedRules().has("granularity")) {
+      if (!mapping.mappedRules().path("granularity").equals(rules.path(UI_GRANULARITY))
+          || !mapping.mappedRules().path(UI_TIMEZONE).equals(rules.path(UI_TIMEZONE))
+          || (ui.has(UI_TIMEZONE) && !rules.has(UI_TIMEZONE))) {
+        return "Existing precision or zone policy requires review before sharing rules.";
+      }
+    } else if (rules.has(UI_GRANULARITY) || rules.has(UI_TIMEZONE)) {
+      return "A datatype-only definition cannot replace shared temporal rules.";
+    }
+    return null;
+  }
+
+  public static JsonNode effective(JsonNode field, String key) {
+    JsonNode rules = field.path("_valueConstraints");
+    return rules.has(key) ? rules.path(key) : field.path(UI).path(key);
+  }
+
+  public static @Nullable String durationProblem(JsonNode body, DomainMapping mapping) {
+    JsonNode ui = body.path(UI);
+    boolean duration = "duration".equals(ui.path(UI_INPUT_TYPE).asText());
+    if (mapping.kind() == ConstraintKind.DURATION) {
+      if (!duration || ui.has(UI_TIME_FORMAT) || ui.has(UI_TIMEZONE) || ui.has(UI_GRANULARITY)) {
+        return "Expected a duration field without clock or temporal settings.";
+      }
+    } else if (duration || body.path("_valueConstraints").has("durationType")) {
+      return "A duration field cannot change answer family.";
+    }
+    return null;
+  }
+
   /** The field enforces the source's whole-minute precision, so an incompatible local setting cannot be kept. */
   public static @Nullable String clockProblem(JsonNode field, DomainMapping mapping) {
     JsonNode source = mapping.source();
     if (source == null || !MILITARY_MINUTES.equals(source.path("displayFormat").asText())
         || !"0".equals(source.path("decimalPlace").asText())) return null;
     JsonNode ui = field.path(UI);
-    if (MINUTE.equals(ui.path(UI_GRANULARITY).asText()) && CLOCK_24H.equals(ui.path(UI_TIME_FORMAT).asText())
-        && ui.path(UI_TIMEZONE).isBoolean() && !ui.path(UI_TIMEZONE).booleanValue()) return null;
+    if (MINUTE.equals(effective(field, UI_GRANULARITY).asText()) && CLOCK_24H.equals(ui.path(UI_TIME_FORMAT).asText())
+        && effective(field, UI_TIMEZONE).isBoolean() && !effective(field, UI_TIMEZONE).booleanValue()) return null;
     return "The source requires a 24-hour clock with whole minutes and no time zone.";
   }
 

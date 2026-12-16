@@ -466,9 +466,9 @@ public final class Planner {
       if (presentationProblem != null) {
         return refuse(plan, head, "existing-field-presentation-incompatible", presentationProblem, findings);
       }
-      String granularity = head.body().path(TemporalFields.UI).path(TemporalFields.UI_GRANULARITY).asText(null);
+      String granularity = TemporalFields.effective(head.body(), TemporalFields.UI_GRANULARITY).asText(null);
       String planned = Objects.requireNonNull(mapping.fieldUi()).path(TemporalFields.UI_GRANULARITY).asText(null);
-      if (granularity != null && !granularity.equals(planned)) {
+      if (planned != null && granularity != null && !granularity.equals(planned)) {
         findings.add(Finding.info("temporal-presentation-kept", subject, "Field " + head.id() + " shows granularity "
             + granularity + ". The source display format suggests " + planned + ". Presentation is local to the "
             + "field and is kept."));
@@ -476,6 +476,11 @@ public final class Planner {
     }
     boolean exactBinding = domain.action == DomainAction.REUSE
         && Objects.equals(head.boundId(), domain.targetId) && Objects.equals(head.boundVersion(), domain.targetVersion);
+    if (mapping.kind() == ConstraintKind.TEMPORAL && mapping.mappedRules().has("granularity")
+        && (!exactBinding || !RuleComparator.verifyProjection(head.effectiveRules(), mapping).isEmpty())) {
+      return refuse(plan, head, "temporal-review-required", "Existing fields require explicit review before sharing "
+          + "temporal rules.", findings);
+    }
     boolean duration = mapping.source() != null && mapping.source().has("durationProfile");
     if (duration || mapping.hasCodeCollisions() || ledger.hasCodeHistory(head.boundId())) {
       // A past answer carries neither the intended code meaning nor a guarantee of the new duration format.
@@ -489,7 +494,7 @@ public final class Planner {
             : !drift.isEmpty() ? "its effective rules differ" : "the origin of the draft binding is unconfirmed";
         if (duration) {
           return refuse(plan, head, "duration-review-required", "For field " + head.id() + " and domain " + domain.key
-              + ", " + why + ". Review existing answers before adopting the duration text format.", findings);
+              + ", " + why + ". Review existing answers before adopting this duration format.", findings);
         }
         return refuse(plan, head, "code-meaning-review-required", "For field " + head.id()
             + " and domain " + domain.key + ", a submitted code has multiple meanings and "
@@ -561,6 +566,8 @@ public final class Planner {
    */
   static @Nullable String familyProblem(FieldRecord head, DomainMapping mapping) {
     JsonNode body = head.body();
+    String problem = TemporalFields.durationProblem(body, mapping);
+    if (problem != null) return problem;
     if (mapping.kind() != ConstraintKind.TEMPORAL) {
       if (TemporalFields.hasTemporalTrait(body)) {
         return "Field " + head.id() + " stores temporal answers. Rebinding it as a " + mapping.mappedKind().fieldType()
@@ -583,10 +590,12 @@ public final class Planner {
 
   /** Why the existing presentation of a temporal field cannot show the planned temporal type, or null. */
   private static @Nullable String temporalPresentationProblem(FieldRecord head, DomainMapping mapping) {
+    String profileProblem = TemporalFields.profileProblem(head.body(), mapping);
+    if (profileProblem != null) return profileProblem;
     String clockProblem = TemporalFields.clockProblem(head.body(), mapping);
     if (clockProblem != null) return clockProblem;
     String planned = mapping.mappedRules().path("datatype").asText();
-    String granularity = head.body().path(TemporalFields.UI).path(TemporalFields.UI_GRANULARITY).asText(null);
+    String granularity = TemporalFields.effective(head.body(), TemporalFields.UI_GRANULARITY).asText(null);
     if (granularity != null && !TemporalFields.allowsGranularity(planned, granularity)) {
       return "Field " + head.id() + " shows granularity " + granularity + ", which a " + planned
           + " field cannot show. The presentation is not coerced.";

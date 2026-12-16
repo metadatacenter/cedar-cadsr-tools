@@ -23,7 +23,7 @@ The value domain determines which CEDAR rules the importer can represent.
   value meaning and identified by an IRI that the importer mints from the domain public ID and the exact code.
 - A non-enumerated character domain becomes a string constraint with the source's minimum and maximum lengths.
 - A non-enumerated numeric domain becomes a number constraint with its number type, bounds, decimal places and unit.
-- A non-enumerated temporal domain becomes a temporal constraint. Its only rule is its datatype, which is
+- A non-enumerated temporal domain becomes a temporal constraint. By default its only rule is its datatype, which is
   `xsd:date` for `DATE`, `xsd:time` for `TIME`, and `xsd:dateTime` for `DATE/TIME`, `DATETIME`, `xsd:dateTime`
   and `java.sql.Timestamp`. The field that binds to it is a temporal field.
 
@@ -95,9 +95,8 @@ Keep the ledger, its pending journal and earlier crosswalks together.
 
 ### Temporal Domains
 
-A temporal definition holds only its datatype. The granularity of a field, its clock and its time-zone switch are
-presentation, so they belong to the field and never to the shared definition. Two fields that share one definition
-can present it differently.
+By default a temporal definition holds only its datatype. Legacy fields keep their granularity, clock and
+time-zone switch in `_ui`. Two fields sharing one legacy definition can have different settings.
 
 The importer derives a temporal type only from the caDSR datatype, never from a display format. The display format
 selects the granularity of a field the importer creates. `MM/DD/YYYY` gives granularity `day`, and
@@ -105,7 +104,7 @@ selects the granularity of a field the importer creates. `MM/DD/YYYY` gives gran
 such as `YYYY` for a date or `hh:mm` for a time, still selects its own granularity, and the plan reports
 `temporal-precision-reduced`. An unknown format such as `hh:mm:rr` blocks automatic binding with
 `temporal-display-format-unrecognized`. A format that conflicts with the datatype also blocks binding.
-The initial field creation request includes the precision and any clock and time-zone settings. Without a display format, a
+The legacy field creation request includes the precision and any clock and time-zone settings. Without a display format, a
 date field shows days, and a time or date-and-time field shows seconds on a 24-hour clock with the time zone switched
 off.
 
@@ -128,6 +127,36 @@ temporal domain remains a coded list, and SAS dates and times remain integers, a
 
 After binding, the importer checks that the field stores exactly the bound type as its `temporalType`, holds no rule
 of another family, and remains a temporal field whose granularity that type can show.
+
+### Shared temporal rules (offline)
+
+Use `--offline --temporal-rules` separately from the duration comparison. The same format table selects
+`granularity` on the definition. Clock-bearing rules include `timezoneEnabled: false`. Dates omit it.
+Only the clock format stays local. A bound field takes `temporalGranularity` and `timezoneEnabled` from the
+pinned revision in `_valueConstraints`. The importer checks both settings when comparing definitions and
+verifying fields. Conflicting source records block the domain. Conflicting UI and constraint copies, a
+different policy, or an existing field without that exact binding require review. This option does not
+migrate published fields or replace a datatype-only revision.
+
+### Native duration (offline)
+
+Compare three offline plans in distinct work directories using the same local archive and
+`--separate-code-meanings`. Leave both duration flags off for the baseline, add `--duration` for the native
+comparison, and use only `--temporal-rules` in addition to the baseline flags for the precision comparison.
+Both new options require `--offline`. The native and text duration flags are mutually exclusive.
+
+The native plan maps only non-enumerated `2848092v1` with datatype `ISO21090PQTIMEv1.0` and no unit,
+display mask, lengths, range, decimal places or permissible values. It proposes one `xsd:duration` definition
+without bounds or component limits. Each `duration-field` points to that domain and would bind to the exact
+published ID and version. An offline plan cannot supply a server ID. Verify `_ui.inputType` is `duration`,
+`_valueConstraints.durationType` is `xsd:duration`, and every reference matches the same published revision
+in the in-memory test. Counts alone cannot distinguish this mapping from the text trial.
+Historical clocks and text remain unchanged even with `--allow-widening`.
+
+The separate minute domain `2719039v1` stays held. A numeric field with unit `min` can preserve a fractional
+count. A duration with both endpoints set to `minute` requires exact whole minutes. The source gives an
+eight-character limit and no decimal precision. Neither a numeric maximum nor a whole-minute requirement
+follows from that length. Review both before choosing a representation.
 
 ### Experimental duration text
 
@@ -180,7 +209,7 @@ whole-minute clock, the plan blocks rebinding if the existing field cannot prese
 ### What Is Not Converted
 
 Some domains have no faithful value constraint today. Boolean and URI domains, ambiguous temporal datatypes,
-durations outside the [opt-in trial](#experimental-duration-text), intervals of time, temporal domains with
+durations outside the selected opt-in profile, intervals of time, temporal domains with
 ranges, units or unrepresentable precision, domains with an empty or
 ambiguous enumeration, and domains whose stated bounds contradict each other are reported as unsupported. Their CDEs
 are not converted, and an existing field for such a CDE is retained unchanged. The plan lists every such CDE with a

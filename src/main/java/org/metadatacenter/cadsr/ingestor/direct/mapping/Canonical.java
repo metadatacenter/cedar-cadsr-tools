@@ -27,7 +27,8 @@ public final class Canonical {
 
   /** The rule keys of a standalone definition that the digest covers. */
   public static final Set<String> RULE_KEYS = Set.of(
-      "datatype", "minLength", "maxLength", "regex", "minValue", "maxValue", "decimalPlaces", "unit", "values");
+      "datatype", "minLength", "maxLength", "regex", "minValue", "maxValue", "decimalPlaces", "unit", "values",
+      "granularity", "timezoneEnabled", "coarsestGranularity", "finestGranularity");
 
   /** The keys of an explicit coded entry that the digest covers. */
   public static final Set<String> CODED_ENTRY_KEYS = Set.of(

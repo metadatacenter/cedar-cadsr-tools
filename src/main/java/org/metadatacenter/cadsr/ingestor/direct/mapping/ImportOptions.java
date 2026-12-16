@@ -20,6 +20,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * @param largeListThreshold  the code count above which a domain is reported as a large list
  * @param separateCodeMeanings whether conflicting current meanings can be offered under distinct identities
  * @param durationText        whether new fields may use the reviewed quantity-and-unit text profile
+ * @param duration whether to map the reviewed domain to native duration
+ * @param temporalRules whether temporal definitions own precision and zone permission
  */
 public record ImportOptions(
     String codeNamespace,
@@ -28,7 +30,15 @@ public record ImportOptions(
     boolean allowWidening,
     int largeListThreshold,
     boolean separateCodeMeanings,
-    boolean durationText) {
+    boolean durationText,
+    boolean duration,
+    boolean temporalRules) {
+
+  public ImportOptions(String codeNamespace, String codeSourceAcronym, boolean includeRetiredCodes,
+                       boolean allowWidening, int largeListThreshold, boolean separateCodeMeanings, boolean durationText) {
+    this(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold,
+        separateCodeMeanings, durationText, false, false);
+  }
 
   public ImportOptions(String codeNamespace, String codeSourceAcronym, boolean includeRetiredCodes,
                        boolean allowWidening, int largeListThreshold, boolean separateCodeMeanings) {
@@ -45,6 +55,9 @@ public record ImportOptions(
   public static final String DEFAULT_CODE_SOURCE_ACRONYM = "LOCAL";
 
   public ImportOptions {
+    if (duration && durationText) {
+      throw new IllegalArgumentException("--duration and --duration-text are mutually exclusive");
+    }
     if (codeNamespace == null || !(codeNamespace.startsWith("https://") || codeNamespace.startsWith("http://"))) {
       throw new IllegalArgumentException("The code namespace must be an absolute http(s) IRI: " + codeNamespace);
     }
@@ -65,27 +78,37 @@ public record ImportOptions(
 
   public ImportOptions withIncludeRetiredCodes(boolean value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, value, allowWidening, largeListThreshold,
-        separateCodeMeanings, durationText);
+        separateCodeMeanings, durationText, duration, temporalRules);
   }
 
   public ImportOptions withAllowWidening(boolean value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, value, largeListThreshold,
-        separateCodeMeanings, durationText);
+        separateCodeMeanings, durationText, duration, temporalRules);
   }
 
   public ImportOptions withLargeListThreshold(int value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, value,
-        separateCodeMeanings, durationText);
+        separateCodeMeanings, durationText, duration, temporalRules);
   }
 
   public ImportOptions withSeparateCodeMeanings(boolean value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold,
-        value, durationText);
+        value, durationText, duration, temporalRules);
   }
 
   public ImportOptions withDurationText(boolean value) {
     return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold,
-        separateCodeMeanings, value);
+        separateCodeMeanings, value, duration, temporalRules);
+  }
+
+  public ImportOptions withDuration(boolean value) {
+    return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold,
+        separateCodeMeanings, durationText, value, temporalRules);
+  }
+
+  public ImportOptions withTemporalRules(boolean value) {
+    return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold,
+        separateCodeMeanings, durationText, duration, value);
   }
 
   public ObjectNode toJson() {
@@ -98,6 +121,8 @@ public record ImportOptions(
     // Preserve the serialized options and digests of existing plans in strict mode.
     if (separateCodeMeanings) node.put("separateCodeMeanings", true);
     if (durationText) node.put("durationText", true);
+    if (duration) node.put("duration", true);
+    if (temporalRules) node.put("temporalRules", true);
     return node;
   }
 }

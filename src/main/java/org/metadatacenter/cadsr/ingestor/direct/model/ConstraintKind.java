@@ -14,10 +14,9 @@ public enum ConstraintKind {
   STRING("xsd:string", "text-field", "@value"),
   /** Numeric type, bounds, precision and unit. The datatype is one of the existing numeric datatypes. */
   NUMERIC(null, "numeric-field", "@value"),
-  /**
-   * A date, a time or a date and time. The definition holds exactly one rule, its datatype, which is one of
-   * {@link #TEMPORAL_DATATYPES}. Granularity, clock and time zone are presentation and stay with the field.
-   */
+  /** Calendar and elapsed components in a single literal. */
+  DURATION("xsd:duration", "duration-field", "@value"),
+  /** A date, time or timestamp with legacy or shared precision and zone policy. */
   TEMPORAL(null, "temporal-field", "@value");
 
   /** The datatypes of a temporal definition, spelled exactly as CEDAR spells them. */

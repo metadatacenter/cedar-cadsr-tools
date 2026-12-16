@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarCallException;
 import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarClient;
+import org.metadatacenter.cadsr.ingestor.direct.mapping.TemporalFields;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -26,12 +27,13 @@ final class FakeCedar implements CedarClient {
   private static final JsonNodeFactory F = JsonNodeFactory.instance;
   static final String BASE = "https://repo.example.org/";
   static final Set<String> TEMPORAL = Set.of("xsd:date", "xsd:time", "xsd:dateTime");
-  private static final Set<String> DATATYPES = Set.of("iri", "xsd:string", "xsd:decimal", "xsd:int", "xsd:long",
+  private static final Set<String> DATATYPES = Set.of("iri", "xsd:duration", "xsd:string", "xsd:decimal", "xsd:int", "xsd:long",
       "xsd:short", "xsd:byte", "xsd:float", "xsd:double", "xsd:date", "xsd:time", "xsd:dateTime");
   /** Inline rule keys that a bound field's YAML must not repeat beside its reference. */
   private static final Set<String> INLINE_RULE_KEYS = Set.of("datatype", "minLength", "maxLength", "regex",
-      "minValue", "maxValue", "decimalPlaces", "unit", "values", "exclude", "actions", "temporalType");
-  private static final Map<String, String> INPUT_TYPES = Map.of("temporal-field", "temporal",
+      "minValue", "maxValue", "decimalPlaces", "unit", "values", "exclude", "actions", "temporalType",
+      "durationType", "coarsestGranularity", "finestGranularity", "timezoneEnabled");
+  private static final Map<String, String> INPUT_TYPES = Map.of("duration-field", "duration", "temporal-field", "temporal",
       "text-field", "textfield", "numeric-field", "numeric", "controlled-term-field", "textfield");
 
   private final Map<String, ObjectNode> constraints = new LinkedHashMap<>();
@@ -192,7 +194,12 @@ final class FakeCedar implements CedarClient {
       throw refuse("POST", 400, "unsupported datatype " + datatype);
     }
     if (TEMPORAL.contains(datatype) && rules.size() != 1) {
-      throw refuse("POST", 400, "a temporal definition holds exactly datatype");
+      String precision = rules.path("granularity").asText();
+      boolean clock = !"xsd:date".equals(datatype) && !"day".equals(precision);
+      if (!TemporalFields.allowsGranularity(datatype, precision)
+          || rules.size() != (clock ? 3 : 2) || clock != rules.path("timezoneEnabled").isBoolean()) {
+        throw refuse("POST", 400, "invalid temporal rules");
+      }
     }
     if (rules.has("values") && rules.get("values").isEmpty()) {
       throw refuse("POST", 400, "empty positive set");
@@ -263,10 +270,7 @@ final class FakeCedar implements CedarClient {
     body.put("schema:schemaVersion", "1.6.0");
     ObjectNode ui = body.putObject("_ui").put("inputType", INPUT_TYPES.get(type));
     if ("temporal-field".equals(type)) {
-      if (!input.hasNonNull("granularity")) {
-        throw refuse("POST", 400, "a temporal field needs granularity on creation");
-      }
-      ui.set("temporalGranularity", input.get("granularity"));
+      copy(input, "granularity", ui, "temporalGranularity");
       if (input.has("inputTimeFormat")) ui.set("inputTimeFormat", input.get("inputTimeFormat"));
       if (input.has("inputTimeZone")) ui.set("timezoneEnabled", input.get("inputTimeZone"));
     }
@@ -368,7 +372,8 @@ final class FakeCedar implements CedarClient {
     String datatype = rules.path("datatype").asText();
     // Field families: a temporal definition binds only to a temporal field, and no other definition does.
     boolean temporalField = "temporal".equals(field.path("_ui").path("inputType").asText(null));
-    if (TEMPORAL.contains(datatype) != temporalField) {
+    if ("xsd:duration".equals(datatype) != "duration".equals(field.at("/_ui/inputType").asText())
+        || TEMPORAL.contains(datatype) != temporalField) {
       throw refuse(method, 400, "definition " + datatype + " cannot bind to input type "
           + field.path("_ui").path("inputType").asText(null));
     }
@@ -380,8 +385,15 @@ final class FakeCedar implements CedarClient {
       }
     }
     if (TEMPORAL.contains(datatype)) {
+      if (rules.has("granularity") == field.path("_ui").has("temporalGranularity")
+          || (rules.has("granularity") && field.path("_ui").has("timezoneEnabled"))) {
+        throw refuse(method, 400, "wrong temporal profile");
+      }
       local.put("temporalType", datatype);
+      copy(rules, "granularity", local, "temporalGranularity");
+      copy(rules, "timezoneEnabled", local, "timezoneEnabled");
     } else switch (datatype) {
+      case "xsd:duration" -> local.put("durationType", datatype);
       case "iri" -> {
         ArrayNode classes = local.putArray("classes");
         for (JsonNode value : rules.path("values")) {
@@ -405,7 +417,8 @@ final class FakeCedar implements CedarClient {
     // A submitted body can carry the effective rules it read earlier. They are accepted as a snapshot only when they
     // equal the projection; inline rules that contradict the binding are refused.
     for (String inline : List.of("classes", "valueSets", "minLength", "maxLength", "numberType", "minValue",
-        "maxValue", "decimalPlace", "unitOfMeasure", "temporalType", "regex")) {
+        "maxValue", "decimalPlace", "unitOfMeasure", "temporalType", "temporalGranularity", "timezoneEnabled",
+        "durationType", "regex")) {
       if (current != null && current.has(inline) && !current.get(inline).equals(local.get(inline))) {
         throw refuse(method, 400, "inline rules contradict the binding");
       }

@@ -182,4 +182,19 @@ class DirectImportToolTest {
         "--resource-server-url", "https://resource.example.org", "--constraint-folder", "c", "--field-folder", "f",
         "--apikey-env", "UNSET_VARIABLE"));
   }
+
+  @Test void nativeOptionsRequireOfflineAndExcludeText(@TempDir Path dir) throws Exception {
+    Path source = export(dir);
+    assertEquals(DirectImportTool.USAGE, run("--offline", "--duration", "--duration-text",
+        "--source", source.toString(), "--work-dir", dir.toString()));
+    for (String flag : List.of("--duration", "--temporal-rules")) {
+      assertEquals(DirectImportTool.USAGE, run(live(source, dir, "dry-run", flag)));
+      assertEquals(DirectImportTool.OK, run("--offline", "--source", source.toString(), "--work-dir", dir.toString(),
+          "--separate-code-meanings", flag));
+      var options = read(dir.resolve("plan.json")).required("options");
+      assertTrue(options.required("separateCodeMeanings").asBoolean());
+      assertTrue(options.required(flag.equals("--duration") ? "duration" : "temporalRules").asBoolean());
+      assertFalse(options.has("durationText"));
+    }
+  }
 }

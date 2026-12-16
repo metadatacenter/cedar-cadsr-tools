@@ -102,6 +102,10 @@ public final class DirectImportTool {
         .desc("Leave permissible values with an end date out of each definition.").build());
     options.addOption(Option.builder().longOpt("separate-code-meanings")
         .desc("Offer distinct, identified current meanings of a repeated code as separate answers on new fields.").build());
+    options.addOption(Option.builder().longOpt("duration")
+        .desc("Plan native duration fields for domain 2848092v1 offline. Excludes --duration-text.").build());
+    options.addOption(Option.builder().longOpt("temporal-rules")
+        .desc("Plan shared temporal precision and zone rules offline.").build());
     options.addOption(Option.builder().longOpt("duration-text")
         .desc("Trial quantity-and-unit text for new fields of domain 2848092v1. Pattern errors allow saving.").build());
     options.addOption(Option.builder().longOpt("allow-widening")
@@ -144,6 +148,9 @@ public final class DirectImportTool {
     }
     try {
       ImportOptions importOptions = importOptions(line);
+      if (!offline && (importOptions.duration() || importOptions.temporalRules())) {
+        throw new IllegalArgumentException("--duration and --temporal-rules require --offline");
+      }
       Path workDir = Path.of(line.getOptionValue("work-dir"));
       Files.createDirectories(workDir);
       List<Path> sources = new ArrayList<>();
@@ -250,7 +257,8 @@ public final class DirectImportTool {
         line.getOptionValue("code-source-acronym", ImportOptions.DEFAULT_CODE_SOURCE_ACRONYM),
         !line.hasOption("exclude-retired-codes"),
         line.hasOption("allow-widening"),
-        1000, line.hasOption("separate-code-meanings"), line.hasOption("duration-text"));
+        1000, line.hasOption("separate-code-meanings"), line.hasOption("duration-text"),
+        line.hasOption("duration"), line.hasOption("temporal-rules"));
   }
 
   static boolean isProduction(String url) {

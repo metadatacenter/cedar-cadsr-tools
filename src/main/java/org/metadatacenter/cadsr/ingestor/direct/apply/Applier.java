@@ -59,6 +59,7 @@ public final class Applier {
   public static final Set<String> FIELD_RULE_KEYS = Set.of(
       "classes", "ontologies", "valueSets", "branches", "literals", "actions", "exclusions",
       "minLength", "maxLength", "regex", "numberType", "unitOfMeasure", "decimalPlace", "minValue", "maxValue",
+      "durationType", "coarsestGranularity", "finestGranularity", "temporalGranularity", "timezoneEnabled",
       "temporalType", "values", "exclude", "datatype");
 
   public static final String BOUND_MODEL_VERSION = "1.7.0";
@@ -314,11 +315,15 @@ public final class Applier {
     yaml.put("type", field.fieldType);
     yaml.put("name", field.name);
     yaml.put("description", field.description);
-    // The YAML reader needs the precision before it can resolve the reference.
+    // Only legacy definitions leave precision and zone settings on the field.
     if (field.fieldUi != null) {
-      yaml.set("granularity", field.fieldUi.required(TemporalFields.UI_GRANULARITY));
+      if (field.fieldUi.has(TemporalFields.UI_GRANULARITY)) {
+        yaml.set("granularity", field.fieldUi.required(TemporalFields.UI_GRANULARITY));
+      }
       if (field.fieldUi.has(TemporalFields.UI_TIME_FORMAT)) {
         yaml.set("inputTimeFormat", field.fieldUi.required(TemporalFields.UI_TIME_FORMAT));
+      }
+      if (field.fieldUi.has(TemporalFields.UI_TIMEZONE)) {
         yaml.set("inputTimeZone", field.fieldUi.required(TemporalFields.UI_TIMEZONE));
       }
     }
@@ -455,14 +460,18 @@ public final class Applier {
    */
   public static List<String> familyProblems(JsonNode body, DomainMapping mapping) {
     List<String> problems = new ArrayList<>();
+    String durationProblem = TemporalFields.durationProblem(body, mapping);
+    if (durationProblem != null) problems.add(durationProblem);
     if (mapping.kind() == ConstraintKind.TEMPORAL) {
+      String profileProblem = TemporalFields.profileProblem(body, mapping);
+      if (profileProblem != null) problems.add(profileProblem);
       if (!TemporalFields.isTemporalField(body)) {
         problems.add("The bound field is not a temporal field: " + body.path(TemporalFields.UI) + ".");
       }
       String clockProblem = TemporalFields.clockProblem(body, mapping);
       if (clockProblem != null) problems.add(clockProblem);
       String type = mapping.mappedRules().path("datatype").asText();
-      String granularity = body.path(TemporalFields.UI).path(TemporalFields.UI_GRANULARITY).asText(null);
+      String granularity = TemporalFields.effective(body, TemporalFields.UI_GRANULARITY).asText(null);
       if (granularity != null && !TemporalFields.allowsGranularity(type, granularity)) {
         problems.add("The field shows granularity " + granularity + ", which a " + type + " field cannot show.");
       }

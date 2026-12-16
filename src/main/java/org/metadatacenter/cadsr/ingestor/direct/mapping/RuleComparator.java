@@ -24,7 +24,7 @@ import java.util.Set;
  * using the agreed projection: {@code datatype}, {@code unit} and {@code decimalPlaces} of a number appear as
  * {@code numberType}, {@code unitOfMeasure} and {@code decimalPlace}, explicit coded entries appear as
  * {@code classes} identified by {@code uri}, and the {@code datatype} of a temporal definition appears as
- * {@code temporalType}.
+ * {@code temporalType}. Duration projects to {@code durationType}.
  */
 public final class RuleComparator {
 
@@ -56,12 +56,21 @@ public final class RuleComparator {
       details.add("The field has no value constraints today.");
       return new Comparison(Verdict.NARROWED, details);
     }
+    if (current.has("durationType") && mapping.kind() != ConstraintKind.DURATION) {
+      return new Comparison(Verdict.CHANGED, List.of("The field holds duration rules today."));
+    }
     return switch (mapping.mappedKind()) {
       case CODED -> compareCoded(current, mapping, details);
       case STRING -> compareString(current, mapping, details);
       case NUMERIC -> compareNumeric(current, mapping, details);
+      case DURATION -> compareProjection(current, mapping);
       case TEMPORAL -> compareTemporal(current, mapping, details);
     };
+  }
+
+  private static Comparison compareProjection(JsonNode current, DomainMapping mapping) {
+    List<String> differences = verifyProjection(current, mapping);
+    return new Comparison(differences.isEmpty() ? Verdict.SAME : Verdict.CHANGED, differences);
   }
 
   private static Comparison compareCoded(JsonNode current, DomainMapping mapping, List<String> details) {
@@ -181,11 +190,11 @@ public final class RuleComparator {
       "literals", "minLength", "maxLength", "regex", "numberType", "minValue", "maxValue", "decimalPlace",
       "unitOfMeasure"};
 
-  /**
-   * A temporal type admits exactly the values of its lexical space, so two equal types accept the same answers. A
-   * different temporal type changes the shape of stored answers, which the planner refuses before comparing.
-   */
   private static Comparison compareTemporal(JsonNode current, DomainMapping mapping, List<String> details) {
+    if (mapping.mappedRules().has("granularity") || current.has("temporalGranularity")
+        || current.has("timezoneEnabled")) {
+      return compareProjection(current, mapping);
+    }
     if (hasAny(current, NON_TEMPORAL_RULE_KEYS)) {
       details.add("The field holds a different rule family today.");
       return new Comparison(Verdict.CHANGED, details);
@@ -316,7 +325,20 @@ public final class RuleComparator {
               + text(mapping.rules(), "unit") + ".");
         }
       }
+      case DURATION -> {
+        if (!mapping.mappedRules().required("datatype").equals(stored.get("durationType"))) {
+          problems.add("Expected durationType xsd:duration.");
+        }
+        stored.fieldNames().forEachRemaining(key -> {
+          if (!Set.of("durationType", "defaultValue", "requiredValue", "multipleChoice", "recommendedValue")
+              .contains(key)) problems.add("Unexpected duration rule " + key + ".");
+        });
+      }
       case TEMPORAL -> {
+        if (!Objects.equals(stored.get("temporalGranularity"), mapping.mappedRules().get("granularity"))
+            || !Objects.equals(stored.get("timezoneEnabled"), mapping.mappedRules().get("timezoneEnabled"))) {
+          problems.add("Temporal precision or time-zone policy differs from the definition.");
+        }
         // The exact projected type, compared case-sensitively, and no rule of another family beside it.
         if (!Objects.equals(text(stored, "temporalType"), text(mapping.rules(), "datatype"))) {
           problems.add("temporalType is " + text(stored, "temporalType") + ", expected "
@@ -329,6 +351,9 @@ public final class RuleComparator {
         }
       }
       default -> problems.add("Unknown definition kind.");
+    }
+    if (kind != ConstraintKind.DURATION && hasAny(stored, "durationType", "coarsestGranularity", "finestGranularity")) {
+      problems.add("Unexpected duration rules.");
     }
     if (kind != ConstraintKind.TEMPORAL && stored.hasNonNull("temporalType")) {
       problems.add("The field stores temporalType " + text(stored, "temporalType") + ", which a "
