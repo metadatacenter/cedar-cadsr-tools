@@ -1,6 +1,7 @@
 package org.metadatacenter.cadsr.ingestor.direct;
 
 import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.metadatacenter.cadsr.ingestor.direct.apply.Applier;
 import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarCallException;
@@ -20,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@Tag("integration")
 class ImportDestinationTest {
   @Test void bindsThePlanToTheReviewedFoldersEvenWhenBothAreEmpty() throws Exception {
     var client = new FakeCedar();
