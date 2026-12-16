@@ -66,8 +66,9 @@ public final class RuleComparator {
     }
     JsonNode classes = current.path("classes");
     long members = mapping.entries().stream().filter(CodedEntry::member).count();
+    // Explicit classes add choices alongside an external collection. They cannot prove its membership.
     if (nonEmpty(current, "ontologies") || nonEmpty(current, "branches")
-        || (nonEmpty(current, "valueSets") && !nonEmpty(current, "classes"))) {
+        || nonEmpty(current, "valueSets")) {
       for (JsonNode valueSet : current.path("valueSets")) {
         if (valueSet.has("numTerms") && valueSet.get("numTerms").asLong() < members) {
           details.add("The legacy value set lists " + valueSet.get("numTerms").asLong() + " terms and the new "
