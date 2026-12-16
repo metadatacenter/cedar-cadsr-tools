@@ -5,7 +5,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Writes a JSON tree as block-style YAML for the CEDAR minimal YAML create routes. Every string is double-quoted
@@ -15,6 +18,8 @@ import java.util.Map;
 public final class YamlEmitter {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  // JSON permits literal C1 controls. YAML readers reject them or interpret them as line breaks.
+  private static final Pattern YAML_SPECIAL = Pattern.compile("[\\x7f-\\x9f\\u2028\\u2029\\ufffe\\uffff]");
 
   private YamlEmitter() {
   }
@@ -86,7 +91,9 @@ public final class YamlEmitter {
       return "{}";
     }
     try {
-      return MAPPER.writeValueAsString(value.asText());
+      String quoted = MAPPER.writeValueAsString(value.asText());
+      return YAML_SPECIAL.matcher(quoted).replaceAll(match ->
+          Matcher.quoteReplacement(String.format(Locale.ROOT, "\\u%04X", (int) match.group().charAt(0))));
     } catch (JsonProcessingException e) {
       throw new IllegalStateException(e);
     }

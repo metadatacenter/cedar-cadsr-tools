@@ -73,6 +73,15 @@ class EncodingTest {
   }
 
   @Test
+  void yamlEscapesControlCharactersWithoutReinterpretingLabels() {
+    String label = "x\u0096y\u0085z\u007f\u2028\u2029 β \\u0096";
+    ObjectNode root = F.objectNode().put("termLabel", label);
+    String yaml = YamlEmitter.write(root);
+    assertEquals("termLabel: \"x\\u0096y\\u0085z\\u007F\\u2028\\u2029 β \\\\u0096\"\n", yaml);
+    assertEquals(root, MiniYaml.parse(yaml));
+  }
+
+  @Test
   void yamlRefusesKeysItCannotWritePlainly() {
     ObjectNode root = F.objectNode().put("schema:name", "x");
     assertThrows(IllegalArgumentException.class, () -> YamlEmitter.write(root));
