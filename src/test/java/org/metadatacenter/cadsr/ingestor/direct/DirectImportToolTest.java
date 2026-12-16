@@ -103,6 +103,30 @@ class DirectImportToolTest {
   }
 
   @Test
+  void enablingDurationTextRequiresFreshReviewAndReportsTheSavePolicy(@TempDir Path dir) throws Exception {
+    var domain = Synthetic.nonEnumerated("2848092", "1", "ISO21090PQTIMEv1.0");
+    Path source = dir.resolve("export.xml");
+    Files.writeString(source, Synthetic.export(Synthetic.cde("7110012", "1").domain(domain).xml()));
+    Path work = dir.resolve("work");
+    var cedar = ApplierTest.cedar();
+    assertEquals(DirectImportTool.OK, run(cedar, live(source, work, "dry-run")));
+    var strict = read(work.resolve("plan.json"));
+    assertFalse(strict.path("options").has("durationText"));
+    assertEquals("UNCONVERTED", strict.at("/fields/0/action").asText());
+    assertEquals(DirectImportTool.REFUSED, run(cedar, live(source, work, "apply", "--duration-text",
+        "--plan-digest", strict.required("digest").asText())));
+    assertEquals(0, cedar.writes());
+    assertEquals(DirectImportTool.OK, run(cedar, live(source, work, "dry-run", "--duration-text")));
+    assertTrue(out.toString(StandardCharsets.UTF_8).contains("does not prevent saving"));
+    var reviewed = read(work.resolve("plan.json"));
+    assertTrue(reviewed.at("/options/durationText").asBoolean());
+    assertEquals("CREATE_BOUND", reviewed.at("/fields/0/action").asText());
+    assertEquals(DirectImportTool.OK, run(cedar, live(source, work, "apply", "--duration-text",
+        "--plan-digest", reviewed.required("digest").asText())));
+    assertEquals(1, cedar.fieldCount());
+  }
+
+  @Test
   void applyNeedsTheReviewedDigestAndThenReconciles(@TempDir Path dir) throws Exception {
     Path source = export(dir);
     Path work = dir.resolve("work");

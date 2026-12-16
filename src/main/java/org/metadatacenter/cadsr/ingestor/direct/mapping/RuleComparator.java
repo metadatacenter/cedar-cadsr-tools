@@ -140,9 +140,13 @@ public final class RuleComparator {
     Bounds bounds = new Bounds(details);
     bounds.lowerBound("minLength", number(current, "minLength"), number(mapping.rules(), "minLength"));
     bounds.upperBound("maxLength", number(current, "maxLength"), number(mapping.rules(), "maxLength"));
-    if (current.hasNonNull("regex")) {
-      bounds.wider = true;
-      details.add("The field enforces pattern " + current.get("regex").asText() + " today, and caDSR states none.");
+    String before = text(current, "regex");
+    String after = text(mapping.rules(), "regex");
+    if (!Objects.equals(before, after)) {
+      if (before == null) bounds.narrower = true;
+      else if (after == null) bounds.wider = true;
+      else bounds.changed = true;
+      details.add("The text pattern would change from " + before + " to " + after + ".");
     }
     return bounds.verdict();
   }
@@ -295,8 +299,8 @@ public final class RuleComparator {
       case STRING -> {
         equalNumber(problems, "minLength", number(stored, "minLength"), number(mapping.rules(), "minLength"));
         equalNumber(problems, "maxLength", number(stored, "maxLength"), number(mapping.rules(), "maxLength"));
-        if (stored.hasNonNull("regex")) {
-          problems.add("The field stores a pattern the definition does not have.");
+        if (!Objects.equals(text(stored, "regex"), text(mapping.rules(), "regex"))) {
+          problems.add("The field pattern differs from the definition.");
         }
       }
       case NUMERIC -> {

@@ -32,8 +32,8 @@ import java.util.Set;
  *
  * <p>String and numeric datatype classes follow the legacy importer's lists in {@link CadsrConstants}. A temporal
  * domain maps only when its caDSR datatype names a calendar date, a time of day or a date and time without doubt.
- * Datatypes that can hold more than one of these, durations, quantities of time and intervals are refused with
- * their own reason. Boolean and URI domains are refused, because value-constraint bindings for those field types
+ * Ambiguous datatypes, durations and intervals are refused by default. One reviewed duration domain can opt in
+ * to a string constraint. Boolean and URI domains are refused, because value-constraint bindings for those field types
  * are not yet defined. The bulk XML also names two scalar datatypes absent from the legacy lists.
  */
 public final class DomainMapper {
@@ -74,6 +74,10 @@ public final class DomainMapper {
   static final Set<String> DURATION_TEMPORAL = Set.of(
       CadsrConstants.ISO21090PQTIMEV1, CadsrConstants.HL7PQTIMEV3, CadsrConstants.HL7URGPQTIMEV3,
       CadsrConstants.HL7RTOPQPQTIMEV3, CadsrConstants.HL7RTOINTNONNEGPQTIM);
+
+  // A CEDAR input convention. The XML supplies examples, but no lexical grammar or fixed unit.
+  private static final String QUANTITY = "[0-9]+(?:[.][0-9]+)? +(?:millisecond|second|minute|hour|day|week|month|year)s?";
+  private static final String DURATION_TEXT = "^" + QUANTITY + "(?:, *" + QUANTITY + ")*$";
 
   /** Intervals of points in time. */
   static final Set<String> INTERVAL_TEMPORAL = Set.of(
@@ -144,6 +148,17 @@ public final class DomainMapper {
               + "temporal type represents it faithfully, so the domain is not converted.", findings);
     }
     if (DURATION_TEMPORAL.contains(datatype)) {
+      if (options.durationText() && acceptsDurationText(key, domain)) {
+        ObjectNode rules = F.objectNode().put("datatype", ConstraintKind.STRING.fixedDatatype())
+            .put("regex", DURATION_TEXT);
+        ObjectNode source = F.objectNode().put("datatype", datatype).put("durationProfile", "quantity-text-v1");
+        String guidance = "Enter a nonnegative number and a time unit in words, e.g. 2 months or 1 day, 2 hours.";
+        findings.add(Finding.warning("duration-text-profile", key.subject(),
+            "CEDAR applies a local text format to this variable-unit duration. " + guidance));
+        return new DomainMapping(key, DomainMapping.Status.MAPPED, ConstraintKind.STRING, name,
+            description + " " + guidance, rules, Canonical.ruleDigest(rules), List.of(), null, null, findings,
+            null, source);
+      }
       return DomainMapping.unsupported(key, name, "temporal-duration-unsupported",
           "Datatype '" + datatype + "' is a quantity or duration of time, not a point in time. A temporal "
               + "definition cannot represent it.", findings);
@@ -429,6 +444,14 @@ public final class DomainMapper {
     }
     return new DomainMapping(key, DomainMapping.Status.MAPPED, ConstraintKind.STRING, name, description, rules,
         Canonical.ruleDigest(rules), List.of(), null, null, findings);
+  }
+
+  // Guard the exact reviewed source revision. A fixed unit, mask, precision or range needs a separate mapping.
+  private static boolean acceptsDurationText(DomainKey key, SourceValueDomain domain) {
+    return key.equals(new DomainKey("2848092", "1")) && CadsrConstants.ISO21090PQTIMEV1.equals(domain.datatype())
+        && domain.permissibleValues().isEmpty() && domain.unitOfMeasure() == null && domain.displayFormat() == null
+        && domain.minimumLength() == null && domain.maximumLength() == null && domain.decimalPlace() == null
+        && domain.minimumValue() == null && domain.maximumValue() == null;
   }
 
   // ---------------------------------------------------------------------------------------------------------------

@@ -102,6 +102,8 @@ public final class DirectImportTool {
         .desc("Leave permissible values with an end date out of each definition.").build());
     options.addOption(Option.builder().longOpt("separate-code-meanings")
         .desc("Offer distinct, identified current meanings of a repeated code as separate answers on new fields.").build());
+    options.addOption(Option.builder().longOpt("duration-text")
+        .desc("Trial quantity-and-unit text for new fields of domain 2848092v1. Pattern errors allow saving.").build());
     options.addOption(Option.builder().longOpt("allow-widening")
         .desc("Rebind existing fields even when the new rules accept more answers.").build());
     options.addOption(Option.builder().longOpt("max-failures").hasArg().argName("n")
@@ -248,7 +250,7 @@ public final class DirectImportTool {
         line.getOptionValue("code-source-acronym", ImportOptions.DEFAULT_CODE_SOURCE_ACRONYM),
         !line.hasOption("exclude-retired-codes"),
         line.hasOption("allow-widening"),
-        1000, line.hasOption("separate-code-meanings"));
+        1000, line.hasOption("separate-code-meanings"), line.hasOption("duration-text"));
   }
 
   static boolean isProduction(String url) {
@@ -279,6 +281,9 @@ public final class DirectImportTool {
     out.println("Inventory: " + (plan.liveInventory ? plan.inventoryDigest : "offline"));
     out.println("Pending writes: " + plan.pendingWrites());
     out.println("Statistics: " + plan.statistics);
+    if (plan.options.durationText()) {
+      out.println("Duration text is experimental. The pattern flags malformed answers but does not prevent saving.");
+    }
     long errors = plan.findings.stream().filter(f -> f.severity() == Finding.Severity.ERROR).count();
     long warnings = plan.findings.stream().filter(f -> f.severity() == Finding.Severity.WARNING).count();
     out.println("Findings: " + errors + " errors, " + warnings + " warnings. Details in plan.json.");

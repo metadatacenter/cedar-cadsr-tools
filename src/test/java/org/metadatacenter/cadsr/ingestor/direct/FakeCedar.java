@@ -392,6 +392,7 @@ final class FakeCedar implements CedarClient {
       case "xsd:string" -> {
         copy(rules, "minLength", local, "minLength");
         copy(rules, "maxLength", local, "maxLength");
+        copy(rules, "regex", local, "regex");
       }
       default -> {
         local.put("numberType", rules.path("datatype").asText());

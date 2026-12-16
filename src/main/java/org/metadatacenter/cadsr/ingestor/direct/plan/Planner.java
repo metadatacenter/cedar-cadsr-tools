@@ -476,8 +476,9 @@ public final class Planner {
     }
     boolean exactBinding = domain.action == DomainAction.REUSE
         && Objects.equals(head.boundId(), domain.targetId) && Objects.equals(head.boundVersion(), domain.targetVersion);
-    if (mapping.hasCodeCollisions() || ledger.hasCodeHistory(head.boundId())) {
-      // A match on the submitted code cannot tell us which meaning a past response had.
+    boolean duration = mapping.source() != null && mapping.source().has("durationProfile");
+    if (duration || mapping.hasCodeCollisions() || ledger.hasCodeHistory(head.boundId())) {
+      // A past answer carries neither the intended code meaning nor a guarantee of the new duration format.
       List<String> drift = exactBinding ? RuleComparator.verifyProjection(head.effectiveRules(), mapping) : List.of();
       if (!drift.isEmpty()) {
         findings.add(Finding.error("bound-rules-differ", subject, "Field " + head.id()
@@ -486,6 +487,10 @@ public final class Planner {
       if (!exactBinding || !drift.isEmpty() || !(head.published() || createdBound(head, recorded.orElse(null), domain))) {
         String why = !exactBinding ? "the field is not bound to this revision"
             : !drift.isEmpty() ? "its effective rules differ" : "the origin of the draft binding is unconfirmed";
+        if (duration) {
+          return refuse(plan, head, "duration-review-required", "For field " + head.id() + " and domain " + domain.key
+              + ", " + why + ". Review existing answers before adopting the duration text format.", findings);
+        }
         return refuse(plan, head, "code-meaning-review-required", "For field " + head.id()
             + " and domain " + domain.key + ", a submitted code has multiple meanings and "
             + why + ". Review the recorded answers before binding this field.", findings);

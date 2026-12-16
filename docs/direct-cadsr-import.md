@@ -122,12 +122,31 @@ uses a 24-hour clock with minute granularity and no time zone.
 
 Some caDSR datatypes do not identify one temporal type. `java.util.Date` and the ISO 21090 and HL7 timestamp flavors
 can hold a date, a date and time, or a value of reduced precision. They are refused as `temporal-datatype-ambiguous`.
-Quantities of time, such as `ISO21090PQTIMEv1.0`, are refused as `temporal-duration-unsupported`, and intervals, such
+Quantities of time, such as `ISO21090PQTIMEv1.0`, default to `temporal-duration-unsupported`, and intervals, such
 as `HL7IVLTSDATEv3`, as `temporal-interval-unsupported`. Datatypes match only their exact spelling. An enumerated
 temporal domain remains a coded list, and SAS dates and times remain integers, as before.
 
 After binding, the importer checks that the field stores exactly the bound type as its `temporalType`, holds no rule
 of another family, and remains a temporal field whose granularity that type can show.
+
+### Experimental duration text
+
+Leave `--duration-text` off for a batch that requires typed durations. Enabling it creates one reusable
+`xsd:string` definition for domain `2848092v1` and binds new text fields to it. A pattern mismatch flags
+the answer as invalid but still permits saving. The plan records the original datatype and a local
+`quantity-text-v1` profile, emits `duration-text-profile` and requires a new digest for apply.
+
+The XML gives examples but supplies no lexical grammar. The trial accepts one or more nonnegative
+integer or decimal quantities separated by commas, for example `2 months`, `1.5 hours` or
+`1 day, 2 hours`. Each number needs a space followed by the lowercase singular or plural of
+millisecond, second, minute, hour, day, week, month or year. This checks spelling and structure only.
+It leaves unit order, repetitions and grammatical number alone. There is no unit conversion or
+duration arithmetic.
+
+The trial requires a non-enumerated `ISO21090PQTIMEv1.0` domain of exactly that revision, without
+a fixed unit, mask, range, length, precision or permissible values. Other duration domains stay on
+hold. Existing clocks and unrelated text fields stay unchanged even with `--allow-widening`.
+Replay checks the bound revision and the stored pattern before accepting a previous binding.
 
 ### Fields
 
@@ -161,13 +180,13 @@ whole-minute clock, the plan blocks rebinding if the existing field cannot prese
 ### What Is Not Converted
 
 Some domains have no faithful value constraint today. Boolean and URI domains, ambiguous temporal datatypes,
-durations and intervals of time, temporal domains with ranges, units or unrepresentable precision, domains with an empty or
+durations outside the [opt-in trial](#experimental-duration-text), intervals of time, temporal domains with
+ranges, units or unrepresentable precision, domains with an empty or
 ambiguous enumeration, and domains whose stated bounds contradict each other are reported as unsupported. Their CDEs
 are not converted, and an existing field for such a CDE is retained unchanged. The plan lists every such CDE with a
 reason code.
 
-caDSR states a display format, such as `YYYY-MM-DD`, but no pattern. The importer reports the format and does not
-invent a regular expression.
+The importer reports a display format such as `YYYY-MM-DD` without deriving a regular expression from it.
 
 ## Obtaining a bulk export
 
@@ -405,6 +424,7 @@ Changing any of the following options changes the plan digest.
 | `--code-namespace <iri>` | The namespace of answer IRIs. Default `https://repo.metadatacenter.org/cadsr/value-domains/`. Choose it once, because changing it later changes every answer identity. |
 | `--code-source-acronym <acronym>` | The source acronym of coded entries. Default `LOCAL`. |
 | `--separate-code-meanings` | Offer conflicting current meanings as separate, version-qualified answers when each is fully identified. Off by default. |
+| `--duration-text` | Try [quantity-and-unit text](#experimental-duration-text) for new fields of domain `2848092v1`. Off by default. |
 | `--exclude-retired-codes` | Leaves permissible values with an end date out of each definition. By default they stay, so that recorded answers remain valid. |
 | `--allow-widening` | Rebinds existing fields even when the new rules accept more answers. |
 
