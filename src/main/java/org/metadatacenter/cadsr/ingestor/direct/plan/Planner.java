@@ -578,6 +578,8 @@ public final class Planner {
 
   /** Why the existing presentation of a temporal field cannot show the planned temporal type, or null. */
   private static @Nullable String temporalPresentationProblem(FieldRecord head, DomainMapping mapping) {
+    String clockProblem = TemporalFields.clockProblem(head.body(), mapping);
+    if (clockProblem != null) return clockProblem;
     String planned = mapping.mappedRules().path("datatype").asText();
     String granularity = head.body().path(TemporalFields.UI).path(TemporalFields.UI_GRANULARITY).asText(null);
     if (granularity != null && !TemporalFields.allowsGranularity(planned, granularity)) {

@@ -13,7 +13,7 @@ import java.util.List;
  * answers can be traced.
  *
  * @param code                 the exact submitted code
- * @param iri                  the CEDAR-owned answer identity minted from the domain public ID and the code
+ * @param iri                  the CEDAR-owned identity for a domain and code, qualified by meaning when separated
  * @param label                the display meaning offered to respondents
  * @param meaningDescription   the value meaning description
  * @param valueMeaningId       the value meaning public ID

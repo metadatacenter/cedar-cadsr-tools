@@ -103,6 +103,10 @@ public final class RuleComparator {
       currentCodes.add(cls.hasNonNull("prefLabel") ? cls.get("prefLabel").asText() : cls.path("label").asText(""));
     }
     boolean byIri = currentIris.stream().anyMatch(newIris::contains);
+    if (!byIri && newCodes.size() < newIris.size()) {
+      details.add("A submitted code has several meanings. Legacy labels cannot identify the answer.");
+      return new Comparison(Verdict.UNVERIFIABLE, details);
+    }
     return setVerdict(byIri ? currentIris : currentCodes, byIri ? newIris : newCodes, details,
         byIri ? "answer IRIs" : "codes");
   }

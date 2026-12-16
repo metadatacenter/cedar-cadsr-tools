@@ -2,6 +2,9 @@ package org.metadatacenter.cadsr.ingestor.direct.mapping;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.jspecify.annotations.Nullable;
+import org.metadatacenter.cadsr.ingestor.cde.CadsrConstants;
+import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
+import org.metadatacenter.cadsr.ingestor.direct.source.SourceValueDomain;
 
 import java.util.List;
 import java.util.Map;
@@ -40,6 +43,7 @@ public final class TemporalFields {
   public static final String SECOND = "second";
   public static final String DECIMAL_SECOND = "decimalSecond";
   public static final String CLOCK_24H = "24h";
+  private static final String MILITARY_MINUTES = "TIME (HR(24):MN)";
 
   /** The granularities a field of each temporal type can show, from coarsest to finest. */
   private static final Map<String, List<String>> GRANULARITIES = Map.of(
@@ -74,7 +78,7 @@ public final class TemporalFields {
       Map.entry("mm/dd/yyyy", new Format(XSD_DATE, DAY, null)),
       Map.entry("mm/dd/yy", new Format(XSD_DATE, DAY, null)),
       Map.entry("hh", new Format(XSD_TIME, HOUR, null)),
-      Map.entry("TIME (HR(24):MN)", new Format(XSD_TIME, MINUTE, CLOCK_24H)),
+      Map.entry(MILITARY_MINUTES, new Format(XSD_TIME, MINUTE, CLOCK_24H)),
       Map.entry("TIME_HH:MM", new Format(XSD_TIME, MINUTE, null)),
       Map.entry("TIME_MIN", new Format(XSD_TIME, MINUTE, null)),
       Map.entry("hh:mm", new Format(XSD_TIME, MINUTE, null)),
@@ -83,6 +87,25 @@ public final class TemporalFields {
       Map.entry("hhmmss", new Format(XSD_TIME, SECOND, null)));
 
   private TemporalFields() {
+  }
+
+  /** Four digits HHMM account for the entire source width. Zero decimal places adds no finer precision. */
+  static boolean wholeMinuteClock(SourceValueDomain domain) {
+    return CadsrConstants.TIME.equals(domain.datatype()) && MILITARY_MINUTES.equals(domain.displayFormat())
+        && "4".equals(domain.minimumLength()) && "4".equals(domain.maximumLength())
+        && "0".equals(domain.decimalPlace()) && domain.unitOfMeasure() == null
+        && domain.minimumValue() == null && domain.maximumValue() == null && domain.permissibleValues().isEmpty();
+  }
+
+  /** The field enforces the source's whole-minute precision, so an incompatible local setting cannot be kept. */
+  public static @Nullable String clockProblem(JsonNode field, DomainMapping mapping) {
+    JsonNode source = mapping.source();
+    if (source == null || !MILITARY_MINUTES.equals(source.path("displayFormat").asText())
+        || !"0".equals(source.path("decimalPlace").asText())) return null;
+    JsonNode ui = field.path(UI);
+    if (MINUTE.equals(ui.path(UI_GRANULARITY).asText()) && CLOCK_24H.equals(ui.path(UI_TIME_FORMAT).asText())
+        && ui.path(UI_TIMEZONE).isBoolean() && !ui.path(UI_TIMEZONE).booleanValue()) return null;
+    return "The source requires a 24-hour clock with whole minutes and no time zone.";
   }
 
   /** The recognized display format with this exact spelling, or null. */

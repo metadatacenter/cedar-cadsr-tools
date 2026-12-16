@@ -100,6 +100,8 @@ public final class DirectImportTool {
         .build());
     options.addOption(Option.builder().longOpt("exclude-retired-codes")
         .desc("Leave permissible values with an end date out of each definition.").build());
+    options.addOption(Option.builder().longOpt("separate-code-meanings")
+        .desc("Offer distinct, identified current meanings of a repeated code as separate answers on new fields.").build());
     options.addOption(Option.builder().longOpt("allow-widening")
         .desc("Rebind existing fields even when the new rules accept more answers.").build());
     options.addOption(Option.builder().longOpt("max-failures").hasArg().argName("n")
@@ -246,7 +248,7 @@ public final class DirectImportTool {
         line.getOptionValue("code-source-acronym", ImportOptions.DEFAULT_CODE_SOURCE_ACRONYM),
         !line.hasOption("exclude-retired-codes"),
         line.hasOption("allow-widening"),
-        1000);
+        1000, line.hasOption("separate-code-meanings"));
   }
 
   static boolean isProduction(String url) {

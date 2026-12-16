@@ -34,7 +34,7 @@ import java.util.Set;
  * domain maps only when its caDSR datatype names a calendar date, a time of day or a date and time without doubt.
  * Datatypes that can hold more than one of these, durations, quantities of time and intervals are refused with
  * their own reason. Boolean and URI domains are refused, because value-constraint bindings for those field types
- * are not yet defined. Datatypes the legacy importer also refused stay refused.
+ * are not yet defined. The bulk XML also names two scalar datatypes absent from the legacy lists.
  */
 public final class DomainMapper {
 
@@ -99,10 +99,26 @@ public final class DomainMapper {
     if (ENUMERATED.equals(type)) {
       return mapCoded(domain, key, name, description, findings);
     }
+    if ("Enumerated by Reference".equals(type)) {
+      return DomainMapping.unsupported(key, name, "external-enumeration-unresolved",
+          "Enumerated by Reference requires an authoritative expansion. The " + domain.permissibleValues().size()
+              + " supplied rows may contain links and fallback values. They cannot establish the allowed list.",
+          findings);
+    }
     // The public NCI bulk export hyphenates this name. The older CDE examples omit the hyphen.
     if (!NON_ENUMERATED.equals(type) && !"Non-enumerated".equals(type)) {
       return DomainMapping.unsupported(key, name, "unknown-value-domain-type",
           "The value domain type '" + type + "' is neither Enumerated nor NonEnumerated.", findings);
+    }
+    if (BulkScalar.matches(domain.datatype())) {
+      DomainMapping refusal = BulkScalar.check(domain, key, name, findings);
+      if (refusal != null) {
+        return refusal;
+      }
+      DomainMapping result = BulkScalar.SAS_CHAR.equals(domain.datatype())
+          ? mapString(domain, key, name, description, findings)
+          : mapNumeric(domain, key, name, description, findings);
+      return BulkScalar.withSource(result, domain);
     }
     if (!domain.permissibleValues().isEmpty()) {
       findings.add(Finding.warning("permissible-values-ignored", key.subject(),
@@ -199,8 +215,14 @@ public final class DomainMapper {
       int blocked = 0;
       for (Map.Entry<String, CodeCollision> item : collisions.entrySet()) {
         CodeCollision collision = item.getValue();
-        evidence.add(collision.evidence(domain));
-        if (collision.blocked()) {
+        ObjectNode record = collision.evidence(domain);
+        evidence.add(record);
+        if (options.separateCodeMeanings() && collision.canSeparate()) {
+          record.put("projection", "separate-meanings");
+          findings.add(Finding.warning("code-separate-meanings", subject,
+              "Code " + quote(item.getKey()) + " has distinct current meanings. Keep each full answer IRI. "
+                  + "Past responses cannot be resolved by code alone."));
+        } else if (collision.blocked()) {
           blocked++;
         } else {
           findings.add(Finding.warning("code-" + collision.decision(), subject,
@@ -230,12 +252,17 @@ public final class DomainMapper {
       }
       CodeCollision collision = collisions.get(code);
       if (collision != null) {
-        CodedEntry answer = collision.entry(CodeIris.iri(options.codeNamespace(), key.publicId(), code));
-        entries.add(answer);
-        codesByLabel.computeIfAbsent(answer.label(), l -> new ArrayList<>()).add(code);
-        if (answer.valueMeaningId() != null) {
-          codesByMeaning.computeIfAbsent(answer.valueMeaningId() + "v" + answer.valueMeaningVersion(),
-              m -> new ArrayList<>()).add(code);
+        // The first pass refused the entire domain unless every blocked group can be separated.
+        List<CodedEntry> answers = collision.blocked()
+            ? collision.separateEntries(options.codeNamespace(), key.publicId())
+            : List.of(collision.entry(CodeIris.iri(options.codeNamespace(), key.publicId(), code)));
+        for (CodedEntry answer : answers) {
+          entries.add(answer);
+          codesByLabel.computeIfAbsent(answer.label(), l -> new ArrayList<>()).add(code);
+          if (answer.valueMeaningId() != null) {
+            codesByMeaning.computeIfAbsent(answer.valueMeaningId() + "v" + answer.valueMeaningVersion(),
+                m -> new ArrayList<>()).add(code);
+          }
         }
         continue;
       }
@@ -487,8 +514,7 @@ public final class DomainMapper {
    * Maps a domain whose datatype names one temporal type. The definition holds only that datatype. The display
    * format selects the granularity of a new field when it states components of the same temporal type, is reported
    * when it states coarser precision, and refuses the domain when it belongs to another temporal type. Lengths are
-   * reported. Ranges, units and decimal places would be dropped and change the meaning of the source, so they
-   * refuse the domain.
+   * reported. Ranges, units and decimal places block binding unless the clock already expresses that precision.
    */
   private DomainMapping mapTemporal(SourceValueDomain domain, DomainKey key, String name, String description,
                                     String temporalType, List<Finding> findings) {
@@ -500,7 +526,8 @@ public final class DomainMapper {
               + quote(String.valueOf(domain.maximumValue())) + ". A temporal definition holds no range, and dropping "
               + "it would accept values the source forbids.", findings);
     }
-    if (domain.unitOfMeasure() != null || domain.decimalPlace() != null) {
+    boolean wholeMinuteClock = TemporalFields.wholeMinuteClock(domain);
+    if (!wholeMinuteClock && (domain.unitOfMeasure() != null || domain.decimalPlace() != null)) {
       return DomainMapping.unsupported(key, name, "temporal-quantity-unsupported",
           "Datatype '" + datatype + "' states a unit " + quote(String.valueOf(domain.unitOfMeasure()))
               + " or decimal places " + quote(String.valueOf(domain.decimalPlace())) + ", which describe a quantity "
@@ -553,11 +580,17 @@ public final class DomainMapper {
     source.put("displayFormat", displayFormat);
     source.put("minimumLength", domain.minimumLength());
     source.put("maximumLength", domain.maximumLength());
+    if (wholeMinuteClock) {
+      source.put("decimalPlace", domain.decimalPlace());
+      findings.add(Finding.info("temporal-whole-minute-clock", subject,
+          "Four-digit HHMM uses the full width. Minute granularity excludes nonzero seconds and fractions, "
+              + "preserving the source's zero decimal places."));
+    }
     return new DomainMapping(key, DomainMapping.Status.MAPPED, ConstraintKind.TEMPORAL, name, description, rules,
         Canonical.ruleDigest(rules), List.of(), null, null, findings, ui, source);
   }
 
-  /** The legacy importer's number type for a caDSR numeric datatype, or null. */
+  /** The CEDAR number type for a recognized caDSR numeric datatype, or null. */
   static @Nullable String numberType(@Nullable String datatype) {
     if (CadsrConstants.NUMERIC_ANY_LIST.contains(datatype)) {
       return XSD_DECIMAL;
@@ -576,7 +609,7 @@ public final class DomainMapper {
     if (CadsrConstants.NUMERIC_LONG_INTEGER_LIST.contains(datatype)) {
       return XSD_LONG;
     }
-    if (CadsrConstants.NUMERIC_FLOAT_LIST.contains(datatype)) {
+    if (BulkScalar.FLOATING_POINT.equals(datatype) || CadsrConstants.NUMERIC_FLOAT_LIST.contains(datatype)) {
       return XSD_FLOAT;
     }
     if (CadsrConstants.NUMERIC_DOUBLE_LIST.contains(datatype)) {

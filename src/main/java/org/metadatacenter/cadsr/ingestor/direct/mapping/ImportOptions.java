@@ -18,13 +18,20 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * @param allowWidening       whether an existing field may be rebound to rules that accept more than its current
  *                            rules. Off by default
  * @param largeListThreshold  the code count above which a domain is reported as a large list
+ * @param separateCodeMeanings whether conflicting current meanings can be offered under distinct identities
  */
 public record ImportOptions(
     String codeNamespace,
     String codeSourceAcronym,
     boolean includeRetiredCodes,
     boolean allowWidening,
-    int largeListThreshold) {
+    int largeListThreshold,
+    boolean separateCodeMeanings) {
+
+  public ImportOptions(String codeNamespace, String codeSourceAcronym, boolean includeRetiredCodes,
+                       boolean allowWidening, int largeListThreshold) {
+    this(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold, false);
+  }
 
   public static final String DEFAULT_CODE_NAMESPACE = "https://repo.metadatacenter.org/cadsr/value-domains/";
   public static final String DEFAULT_CODE_SOURCE_ACRONYM = "LOCAL";
@@ -49,15 +56,19 @@ public record ImportOptions(
   }
 
   public ImportOptions withIncludeRetiredCodes(boolean value) {
-    return new ImportOptions(codeNamespace, codeSourceAcronym, value, allowWidening, largeListThreshold);
+    return new ImportOptions(codeNamespace, codeSourceAcronym, value, allowWidening, largeListThreshold, separateCodeMeanings);
   }
 
   public ImportOptions withAllowWidening(boolean value) {
-    return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, value, largeListThreshold);
+    return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, value, largeListThreshold, separateCodeMeanings);
   }
 
   public ImportOptions withLargeListThreshold(int value) {
-    return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, value);
+    return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, value, separateCodeMeanings);
+  }
+
+  public ImportOptions withSeparateCodeMeanings(boolean value) {
+    return new ImportOptions(codeNamespace, codeSourceAcronym, includeRetiredCodes, allowWidening, largeListThreshold, value);
   }
 
   public ObjectNode toJson() {
@@ -67,6 +78,8 @@ public record ImportOptions(
     node.put("codeSourceAcronym", codeSourceAcronym);
     node.put("includeRetiredCodes", includeRetiredCodes);
     node.put("largeListThreshold", largeListThreshold);
+    // Preserve the serialized options and digests of existing plans in strict mode.
+    if (separateCodeMeanings) node.put("separateCodeMeanings", true);
     return node;
   }
 }

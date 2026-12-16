@@ -14,6 +14,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -69,6 +70,35 @@ record CodeCollision(String decision, @Nullable String label, List<SourcePermiss
 
   boolean blocked() {
     return label == null;
+  }
+
+  // inspect checks identity, dates and current labels before either of these two decisions.
+  boolean canSeparate() {
+    return (decision.equals("different-current-labels") || decision.equals("different-or-missing-concepts"))
+        && rows.stream().noneMatch(SourcePermissibleValue::isRetired)
+        && rows.stream().map(Meaning::of).distinct().count() == rows.size();
+  }
+
+  List<CodedEntry> separateEntries(String namespace, String domainPublicId) {
+    if (!canSeparate()) throw new IllegalStateException("Cannot identify each current value meaning");
+    var counts = new HashMap<String, Integer>();
+    for (var row : rows) counts.merge(labelKey(row), 1, Integer::sum);
+    return rows.stream().sorted(Comparator.comparing((SourcePermissibleValue r) -> Objects.requireNonNull(r.valueMeaningId()))
+        .thenComparing(r -> Objects.requireNonNull(r.valueMeaningVersion()))).map(row -> {
+          String code = Objects.requireNonNull(row.code());
+          String id = Objects.requireNonNull(row.valueMeaningId());
+          String version = Objects.requireNonNull(row.valueMeaningVersion());
+          String label = Objects.requireNonNull(row.meaning());
+          if (counts.getOrDefault(labelKey(row), 0) > 1) label += " [caDSR VM " + id + " v" + version + "]";
+          String iri = CodeIris.meaningIri(namespace, domainPublicId, id, version, code);
+          return new CodedEntry(code, iri, label, row.meaningDescription(), id, version,
+              DomainMapper.splitConcepts(row.concepts()), row.concepts(), row.conceptOrigin(),
+              row.beginDate(), null, row.alternateDefinitions(), List.of(), row.sourceOrder(), true);
+        }).toList();
+  }
+
+  private static String labelKey(SourcePermissibleValue row) {
+    return Objects.requireNonNull(row.meaning()).toLowerCase(Locale.ROOT);
   }
 
   /** All historical identifiers stay in the per-row evidence, never in the current answer's legacy aliases. */

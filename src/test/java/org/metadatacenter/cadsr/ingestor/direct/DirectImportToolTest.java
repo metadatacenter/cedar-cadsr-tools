@@ -80,6 +80,29 @@ class DirectImportToolTest {
   }
 
   @Test
+  void changingTheMeaningPolicyRequiresAFreshReview(@TempDir Path dir) throws Exception {
+    var domain = Synthetic.enumerated("8610012", "1").pv("01", "Unable", "311").pv("01", "Difficult", "312");
+    Path source = dir.resolve("export.xml");
+    Files.writeString(source, Synthetic.export(Synthetic.cde("7110011", "1").domain(domain).xml()));
+    Path work = dir.resolve("work");
+    FakeCedar cedar = ApplierTest.cedar();
+    assertEquals(DirectImportTool.OK, run(cedar, live(source, work, "dry-run")));
+    var strict = read(work.resolve("plan.json"));
+    assertEquals("UNCONVERTED", strict.at("/fields/0/action").asText());
+    String option = "--separate-code-meanings";
+    assertEquals(DirectImportTool.REFUSED, run(cedar, live(source, work, "apply", option,
+        "--plan-digest", strict.path("digest").asText())));
+    assertEquals(0, cedar.writes());
+    assertEquals(DirectImportTool.OK, run(cedar, live(source, work, "dry-run", option)));
+    var reviewed = read(work.resolve("plan.json"));
+    assertTrue(reviewed.at("/options/separateCodeMeanings").asBoolean());
+    assertEquals("CREATE_BOUND", reviewed.at("/fields/0/action").asText());
+    assertEquals(DirectImportTool.OK, run(cedar, live(source, work, "apply", option,
+        "--plan-digest", reviewed.path("digest").asText())));
+    assertEquals(1, cedar.fieldCount());
+  }
+
+  @Test
   void applyNeedsTheReviewedDigestAndThenReconciles(@TempDir Path dir) throws Exception {
     Path source = export(dir);
     Path work = dir.resolve("work");

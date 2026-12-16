@@ -88,6 +88,32 @@ class CollisionRebindingTest {
   }
 
   @Test
+  void separateAnswersSurvivePublicationAndReplayWithoutReinterpretingAnExistingField() throws Exception {
+    FakeCedar cedar = cedar();
+    Ledger ledger = Ledger.inMemory();
+    ObjectNode rules = F.objectNode();
+    rules.putArray("classes").addObject().put("uri", "urn:old:01").put("prefLabel", "01");
+    String id = cedar.seedLegacyField(FIELDS, "7900088", "1.0.0", "bibo:published", rules, "@id");
+    ObjectNode before = cedar.field(id).deepCopy();
+    var input = Synthetic.enumerated(DOMAIN_ID, "1").pv("01", "Unable", "311").pv("01", "Difficult", "312");
+    String xml = export(Synthetic.cde("7900088", "1").domain(input), Synthetic.cde("7900089", "1").domain(input));
+    var opt = WIDENING.withSeparateCodeMeanings(true);
+    var first = plan(cedar, ledger, xml, opt);
+    assertRetainedForReview(first, "7900088", id);
+    assertEquals(FieldAction.CREATE_BOUND, field(first, "7900089", "1").action);
+    assertEquals(0, apply(cedar, ledger, first).failures());
+    var answers = fieldFor(cedar, "7900089", "1.0.0").at("/_valueConstraints/classes");
+    assertEquals(2, answers.size());
+    assertTrue(answers.at("/0/uri").asText().endsWith("/meanings/311/versions/1/codes/01"));
+    assertTrue(answers.at("/1/uri").asText().endsWith("/meanings/312/versions/1/codes/01"));
+    var replay = plan(cedar, ledger, xml, opt);
+    assertRetainedForReview(replay, "7900088", id);
+    assertEquals(FieldAction.ALREADY_BOUND, field(replay, "7900089", "1").action);
+    assertEquals(0, replay.pendingWrites());
+    assertEquals(before, cedar.field(id));
+  }
+
+  @Test
   void aNewFieldIsCreatedAndAnExactReplayWritesNothing() throws Exception {
     FakeCedar cedar = cedar();
     Ledger ledger = Ledger.inMemory();

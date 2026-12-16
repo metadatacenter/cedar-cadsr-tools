@@ -27,9 +27,12 @@ The value domain determines which CEDAR rules the importer can represent.
   `xsd:date` for `DATE`, `xsd:time` for `TIME`, and `xsd:dateTime` for `DATE/TIME`, `DATETIME`, `xsd:dateTime`
   and `java.sql.Timestamp`. The field that binds to it is a temporal field.
 
-An answer IRI has the form `<namespace><domain public ID>/codes/<percent-encoded code>`. It depends on nothing else,
+An ordinary answer IRI has the form `<namespace><domain public ID>/codes/<percent-encoded code>`. It depends on nothing else,
 so a new label, a new domain version or a corrected concept mapping leaves the identity of an answer unchanged.
 Codes are kept exactly as caDSR states them, so `01` and `1` remain different answers.
+Some exports include control characters in descriptions or labels. The importer escapes these
+in quoted YAML so the receiving parser can recover the original text. Review unexpected characters
+in the source before publishing. The importer does not guess replacement punctuation.
 
 A new version of a caDSR domain becomes a new revision of the same value constraint series. The first revision of a
 series is published as version 1.0.0, and each later domain version raises the minor version. A revision is never
@@ -53,13 +56,31 @@ once in two cases.
   No individual meaning identifier or definition represents the group.
 
 For example, a retired meaning for `01` and one current meaning allow one new option for
-`01`. Two current meanings “Unable” and “With difficulty” block the **whole domain**, even
+`01`. By default, two current meanings “Unable” and “With difficulty” block the **whole domain**, even
 if every other code is clear. Missing identity, inconsistent dates and missing current
 labels in a collision also block publication. Excluding retired codes cannot resolve a
 conflict between current meanings.
 
+For new fields, opt in with `--separate-code-meanings` to offer each conflicting current meaning as
+a separate choice. The example above then offers both “Unable” and “With difficulty”. Each row must have
+a distinct value meaning ID and version pair, a label and valid dates. A conflict with retired rows,
+an incomplete identity or a repeated identity still blocks the entire domain. The two single-choice
+cases above keep their previous identifiers and labels.
+
+The identity of a separate answer is
+`<namespace><domain public ID>/meanings/<meaning ID>/versions/<meaning version>/codes/<code>`.
+Each path value is percent-encoded independently. Labels that match apart from case within that code
+gain a suffix such as `[caDSR VM 311 v1]`. Keep the full IRI when exporting or comparing answers.
+The submitted code alone cannot distinguish these choices. No historical answer is assigned to one
+of them. The option changes the plan digest and must match on dry run, apply and reconciliation.
+
+The planner considers definitions independently of CDE workflow eligibility. Review newly proposed
+definitions with no eligible field and check each series against the destination. An earlier revision
+that now qualifies can change the proposed version numbers of later revisions in an empty catalog.
+
 In `plan.json`, inspect the domain's `source.codeCollisions` for the decision and every
-candidate row. A mapped domain also carries this evidence under `codeCollisions` in
+candidate row. The original conflict reason remains visible alongside `projection: separate-meanings`.
+A mapped domain also carries this evidence under `codeCollisions` in
 `crosswalk.json`. Source-specific identifiers stay in those rows. The answer's
 `legacyValueIds` is empty for a repeated code with several meanings. Keep these files private.
 
@@ -88,10 +109,16 @@ The initial field creation request includes the precision and any clock and time
 date field shows days, and a time or date-and-time field shows seconds on a 24-hour clock with the time zone switched
 off.
 
-No display format and no length is enforced as a rule. The plan reports both as warnings and keeps the source
-datatype, display format and lengths in the `source` entry of the domain. A minimum or maximum value, a unit or
-decimal places cannot be carried by a temporal definition. Dropping them would change the meaning of the source, so
-they refuse the domain.
+The plan reports the display format and lengths as warnings and keeps them with the datatype under `source` on
+the domain. CEDAR stores a typed value and does not enforce the original display string. A minimum or maximum
+value, a unit or decimal places normally prevent temporal binding.
+
+One clock format states its precision twice. For `TIME` with the exact mask `TIME (HR(24):MN)`, a fixed four-digit
+width and `DecimalPlace=0`, the hour and minute occupy all four digits. A field with minute granularity rejects
+fractional and nonzero seconds. The plan records the zero as `source.decimalPlace` and reports
+`temporal-whole-minute-clock`. The exception requires both lengths to be four and no unit, range or permissible
+values. The importer retains an incompatible existing field without rebinding it. It checks that a bound field
+uses a 24-hour clock with minute granularity and no time zone.
 
 Some caDSR datatypes do not identify one temporal type. `java.util.Date` and the ISO 21090 and HL7 timestamp flavors
 can hold a date, a date and time, or a value of reduced precision. They are refused as `temporal-datatype-ambiguous`.
@@ -128,13 +155,13 @@ rebound to a temporal definition only when it is a temporal field of the same te
 that type can show. A text field, a field of another temporal type, or a field with neither a temporal input type
 nor a temporal type is retained, even with `--allow-widening`. A temporal field is never rebound to a coded, string
 or numeric definition. A rebound temporal field keeps its granularity, clock, time-zone switch, default and flags.
-When its granularity differs from the one the display format suggests, the plan notes the difference and keeps the
-field's choice.
+For an ordinary display preference, the plan notes a difference and keeps the field's choice. For a fixed-width
+whole-minute clock, the plan blocks rebinding if the existing field cannot preserve the stated precision.
 
 ### What Is Not Converted
 
 Some domains have no faithful value constraint today. Boolean and URI domains, ambiguous temporal datatypes,
-durations and intervals of time, temporal domains with ranges, units or decimal places, domains with an empty or
+durations and intervals of time, temporal domains with ranges, units or unrepresentable precision, domains with an empty or
 ambiguous enumeration, and domains whose stated bounds contradict each other are reported as unsupported. Their CDEs
 are not converted, and an existing field for such a CDE is retained unchanged. The plan lists every such CDE with a
 reason code.
@@ -184,7 +211,24 @@ folders. It cannot validate a replacement for historical answers or authorize an
 
 The importer accepts both `NonEnumerated` in older examples and `Non-enumerated` in NCI bulk XML.
 It keeps the same datatype and bounds checks for both spellings. A domain marked
-`Enumerated by Reference` needs its external list and remains unsupported.
+`Enumerated by Reference` needs an authoritative expansion. The planner reports
+`external-enumeration-unresolved` even if the XML includes links or fallback codes.
+
+### Scalar datatypes in bulk XML
+
+The planner recognizes two additional exact datatype names on non-enumerated domains.
+
+- `SAS Char` maps to `xsd:string` with the stated minimum and maximum lengths. It can hold multiple
+  characters. A unit, numeric bounds or decimal precision blocks this mapping.
+- `Floating-point` maps to `xsd:float` with the stated bounds, decimal places and unit. A number
+  already contains at least one character. An explicit maximum length or a minimum beyond zero or
+  one blocks the mapping with `numeric-length-unsupported`. CEDAR numeric rules cannot enforce a
+  character count.
+
+The domain's `source` entry in the plan keeps the original scalar properties separate from the
+published rules. A display mask such as `9999.99` triggers a warning and supplies no numeric bounds.
+A non-enumerated domain of either type that also lists permissible values requires review.
+An ordinary enumerated domain still produces a coded list.
 
 ## Before You Start
 
@@ -360,6 +404,7 @@ Changing any of the following options changes the plan digest.
 |---|---|
 | `--code-namespace <iri>` | The namespace of answer IRIs. Default `https://repo.metadatacenter.org/cadsr/value-domains/`. Choose it once, because changing it later changes every answer identity. |
 | `--code-source-acronym <acronym>` | The source acronym of coded entries. Default `LOCAL`. |
+| `--separate-code-meanings` | Offer conflicting current meanings as separate, version-qualified answers when each is fully identified. Off by default. |
 | `--exclude-retired-codes` | Leaves permissible values with an end date out of each definition. By default they stay, so that recorded answers remain valid. |
 | `--allow-widening` | Rebinds existing fields even when the new rules accept more answers. |
 

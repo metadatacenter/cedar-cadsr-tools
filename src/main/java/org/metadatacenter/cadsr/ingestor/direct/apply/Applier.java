@@ -459,6 +459,8 @@ public final class Applier {
       if (!TemporalFields.isTemporalField(body)) {
         problems.add("The bound field is not a temporal field: " + body.path(TemporalFields.UI) + ".");
       }
+      String clockProblem = TemporalFields.clockProblem(body, mapping);
+      if (clockProblem != null) problems.add(clockProblem);
       String type = mapping.mappedRules().path("datatype").asText();
       String granularity = body.path(TemporalFields.UI).path(TemporalFields.UI_GRANULARITY).asText(null);
       if (granularity != null && !TemporalFields.allowsGranularity(type, granularity)) {
