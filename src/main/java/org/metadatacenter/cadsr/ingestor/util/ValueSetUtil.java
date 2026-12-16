@@ -4,7 +4,6 @@ import org.metadatacenter.cadsr.cde.schema.DataElement;
 import org.metadatacenter.cadsr.ingestor.cde.Value;
 import org.metadatacenter.cadsr.ingestor.exception.InvalidIdentifierException;
 import org.metadatacenter.constant.OntologyAndValueSetConstants;
-import org.semanticweb.owlapi.model.IRI;
 
 public class ValueSetUtil {
 
@@ -37,8 +36,8 @@ public class ValueSetUtil {
     }
   }
 
-  public static IRI generateValueIRI(String valueSetId, Value value) {
-    return IRI.create(OntologyAndValueSetConstants.CADSR_VALUE_SETS_ONTOLOGY_IRI + generateValueId(valueSetId, value));
+  public static String generateValueIRI(String valueSetId, Value value) {
+    return OntologyAndValueSetConstants.CADSR_VALUE_SETS_ONTOLOGY_IRI + generateValueId(valueSetId, value);
   }
 
   public static String generateValueId(String valueSetId, Value value) {

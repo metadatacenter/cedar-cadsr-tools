@@ -54,7 +54,7 @@ public class PermissibleValuesHandler implements ModelHandler {
     return this;
   }
 
-  private void handleEnumeratedType(DataElement dataElement) throws UnknownSeparatorException {
+  private void handleEnumeratedType(DataElement dataElement) throws UnknownSeparatorException, UnsupportedDataElementException {
 
     ontologies = Lists.newArrayList();
     valueSets = Lists.newArrayList();
@@ -62,6 +62,11 @@ public class PermissibleValuesHandler implements ModelHandler {
     branches = Lists.newArrayList();
 
     PermissibleValues permissibleValues = dataElement.getVALUEDOMAIN().getPermissibleValues();
+    for (PermissibleValuesITEM item : permissibleValues.getPermissibleValuesITEM()) {
+      if (item.getMEANINGCONCEPTORIGIN() == null && !isNullConcept(item)) {
+        throw new UnsupportedDataElementException(dataElement, "Missing origin for a permissible value concept");
+      }
+    }
     Set<Value> values = getValues(permissibleValues);
 
     if (values.size() <= MAX_ENUMERATED_TERMS) {
@@ -125,6 +130,9 @@ public class PermissibleValuesHandler implements ModelHandler {
   }
 
   private String getTermSource(PermissibleValuesITEM permissibleItem) {
+    if (permissibleItem.getMEANINGCONCEPTORIGIN() == null) {
+      return null;
+    }
     String conceptOrigin = permissibleItem.getMEANINGCONCEPTORIGIN().getContent();
     String termSource = CadsrConceptOrigins.ONTOLOGY_LABEL_MAP.get(conceptOrigin);
     return termSource;

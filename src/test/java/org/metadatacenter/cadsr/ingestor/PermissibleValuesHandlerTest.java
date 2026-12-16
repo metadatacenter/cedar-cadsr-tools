@@ -9,6 +9,7 @@ import org.metadatacenter.cadsr.ingestor.util.CdeUtil;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -67,6 +69,33 @@ class PermissibleValuesHandlerTest {
 
     assertEquals(1, Collections.frequency(CdeStats.getInstance().skippedIds, "9873923V1.0.0"));
     assertFalse(CdeStats.getInstance().getSkippedReasons().isEmpty());
+  }
+
+  @Test
+  void missingConceptOriginSkipsTheCdeInsteadOfStoppingTheImport() throws Exception {
+    try (InputStream in = getClass().getResourceAsStream("/cde-sample-2001831.xml")) {
+      assertNull(CdeUtil.getFieldMapFromDataElement(CdeUtil.getDataElement(in)));
+    }
+  }
+
+  @Test
+  void legacyCatalogPreservesXmlCharactersAndWritesEachDomainOnce(@TempDir Path dir) throws Exception {
+    DataElement element = variant("9873924", "9506064", "C49487", null);
+    String name = "A & B <label>";
+    element.getVALUEDOMAIN().getPreferredName().setContent(name);
+    int before = ValueSetsOntologyManager.getValueSetsCount();
+    assertNotNull(CdeUtil.getFieldMapFromDataElement(element));
+    assertNotNull(CdeUtil.getFieldMapFromDataElement(variant("9873925", "9506064", "C49487", null)));
+    assertEquals(before + 1, ValueSetsOntologyManager.getValueSetsCount());
+    Path file = dir.resolve("catalog.owl");
+    ValueSetsOntologyManager.saveOntology(file.toFile());
+    var document = javax.xml.parsers.DocumentBuilderFactory.newDefaultNSInstance()
+        .newDocumentBuilder().parse(file.toFile());
+    var labels = document.getElementsByTagNameNS("http://www.w3.org/2004/02/skos/core#", "altLabel");
+    assertTrue(java.util.stream.IntStream.range(0, labels.getLength())
+        .anyMatch(index -> name.equals(labels.item(index).getTextContent())));
+    assertThrows(UncheckedIOException.class,
+        () -> ValueSetsOntologyManager.saveOntology(dir.resolve("absent/catalog.owl").toFile()));
   }
 
   private static DataElement variant(String publicId, String valueDomainId, String concepts, String valueDomainType)
