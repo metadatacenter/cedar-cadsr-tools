@@ -166,6 +166,19 @@
               <cleanupDaemonThreads>false</cleanupDaemonThreads>
             </configuration>
           </execution>
+          <!-- The direct importer publishes value domains as CEDAR value constraints and binds CDE fields to
+               them. It uses no OWL library and calls no terminology service. The legacy updater above stays
+               available, unchanged, until the direct path reaches parity. -->
+          <execution>
+            <id>cedar-cadsr-direct-import</id>
+            <goals>
+              <goal>java</goal>
+            </goals>
+            <configuration>
+              <mainClass>org.metadatacenter.cadsr.ingestor.direct.DirectImportTool</mainClass>
+              <cleanupDaemonThreads>false</cleanupDaemonThreads>
+            </configuration>
+          </execution>
           <execution>
             <id>cedar-cadsr-form-translate</id>
             <goals>

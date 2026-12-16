@@ -1,0 +1,299 @@
+package org.metadatacenter.cadsr.ingestor.direct.state;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.metadatacenter.cadsr.ingestor.direct.model.DomainKey;
+import org.metadatacenter.cadsr.ingestor.direct.model.Versions;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+
+/**
+ * The durable association between caDSR source identities and CEDAR revisions. The importer writes it after every
+ * CEDAR write, so an interrupted run leaves a record of exactly what exists. The planner reads it to reuse published
+ * revisions, to resume drafts and to find the head of a domain's version series.
+ *
+ * <p>The ledger holds CEDAR identities and digests, never credentials or source text. Keep it with the deployment's
+ * private operational records, outside Git. Losing it is recoverable: the planner adopts revisions it can prove
+ * equal from the CEDAR inventory, as described in {@code docs/direct-cadsr-import.md}.
+ */
+public final class Ledger {
+
+  public static final String FORMAT = "cadsr-direct-ledger/1";
+
+  /**
+   * The CEDAR revision that holds the definition of one domain key.
+   *
+   * @param status {@code draft} or {@code published}
+   */
+  public record DomainEntry(String publicId, String version, String ruleDigest, String constraintId,
+                            String cedarVersion, String status, String predecessorId) {
+    public DomainKey key() {
+      return new DomainKey(publicId, version);
+    }
+
+    public boolean published() {
+      return "published".equals(status);
+    }
+  }
+
+  /**
+   * The CEDAR field revision the importer last wrote for one CDE key.
+   *
+   * @param stage one of {@code created}, {@code bound}, {@code published}, {@code verified} or
+   *              {@code verification-failed}
+   */
+  public record FieldEntry(String cdePublicId, String cdeVersion, String fieldId, String fieldVersion, String stage,
+                           String constraintId, String constraintVersion, String predecessorId,
+                           String predecessorVersion, String snapshotFile) {
+    public String cdeKey() {
+      return cdePublicId + "v" + cdeVersion;
+    }
+  }
+
+  private static final ObjectMapper MAPPER = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+  private static final JsonNodeFactory F = JsonNodeFactory.instance;
+
+  private static final ObjectMapper LINES = new ObjectMapper()
+      .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+  private record Change(ObjectNode event, DomainEntry domain, FieldEntry field) {}
+
+  private final Path path;
+  private final Map<String, Map<String, DomainEntry>> byPublicId = new TreeMap<>();
+  private final Map<String, DomainEntry> domains = new TreeMap<>();
+  private final Map<String, FieldEntry> fields = new TreeMap<>();
+  private final List<ObjectNode> events = new ArrayList<>();
+
+  private Ledger(Path path) {
+    this.path = path;
+  }
+
+  /** An empty ledger that is never written. Used for offline dry runs and tests. */
+  public static Ledger inMemory() {
+    return new Ledger(null);
+  }
+
+  /** Loads the ledger at the path, or starts an empty one that will be written there. */
+  public static Ledger open(Path path) throws IOException {
+    Ledger ledger = new Ledger(path);
+    if (Files.exists(path)) {
+      JsonNode root = MAPPER.readTree(Files.readString(path));
+      if (!FORMAT.equals(root.path("format").asText())) {
+        throw new IOException("Unrecognized ledger format in " + path + ": " + root.path("format").asText());
+      }
+      root.path("domains").fields().forEachRemaining(e -> {
+        JsonNode d = e.getValue();
+        ledger.index(new DomainEntry(text(d, "publicId"), text(d, "version"),
+            text(d, "ruleDigest"), text(d, "constraintId"), text(d, "cedarVersion"), text(d, "status"),
+            text(d, "predecessorId")));
+      });
+      root.path("fields").fields().forEachRemaining(e -> {
+        JsonNode f = e.getValue();
+        ledger.fields.put(e.getKey(), new FieldEntry(text(f, "cdePublicId"), text(f, "cdeVersion"),
+            text(f, "fieldId"), text(f, "fieldVersion"), text(f, "stage"), text(f, "constraintId"),
+            text(f, "constraintVersion"), text(f, "predecessorId"), text(f, "predecessorVersion"),
+            text(f, "snapshotFile")));
+      });
+      for (JsonNode event : root.path("events")) {
+        ledger.events.add((ObjectNode) event);
+      }
+    }
+    ledger.replay();
+    return ledger;
+  }
+
+  private void index(DomainEntry entry) {
+    domains.put(entry.key().asString(), entry);
+    byPublicId.computeIfAbsent(entry.publicId(), ignored -> new TreeMap<>()).put(entry.version(), entry);
+  }
+
+  private Path journal() {
+    return path.resolveSibling(path.getFileName() + ".pending");
+  }
+
+  // Sync only the changed entry before the next remote operation. Rewriting the full catalog
+  // for every draft, publication and binding makes large imports quadratic in disk traffic.
+  private void append(Change change) throws IOException {
+    if (path == null) return;
+    Files.createDirectories(path.toAbsolutePath().getParent());
+    byte[] line = LINES.writeValueAsBytes(change);
+    ByteBuffer bytes = ByteBuffer.allocate(line.length + 1);
+    bytes.put(line).put((byte) '\n').flip();
+    try (var channel = FileChannel.open(journal(), StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+        StandardOpenOption.APPEND)) {
+      while (bytes.hasRemaining()) channel.write(bytes);
+      channel.force(true);
+    }
+  }
+
+  private void replay() throws IOException {
+    if (path == null || Files.notExists(journal())) return;
+    // A crash before the line terminator must not concatenate a later write to this entry.
+    try (var file = FileChannel.open(journal(), StandardOpenOption.READ)) {
+      var last = ByteBuffer.allocate(1);
+      if (file.size() > 0 && (file.read(last, file.size() - 1) != 1 || last.get(0) != '\n')) {
+        throw new IOException("Truncated import history in " + journal());
+      }
+    }
+    try (var input = Files.newBufferedReader(journal())) {
+      String line;
+      while ((line = input.readLine()) != null) {
+        Change change = LINES.readValue(line, Change.class);
+        if (change == null || change.event() == null || (change.domain() == null) == (change.field() == null)) {
+          throw new IOException("Invalid import entry in " + journal());
+        }
+        int seq = change.event().path("seq").asInt();
+        // A crash after checkpoint replacement but before journal removal can repeat an event.
+        if (seq > 0 && seq <= events.size() && events.get(seq - 1).equals(change.event())) continue;
+        if (seq != events.size() + 1) throw new IOException("Inconsistent import history in " + journal());
+        if (change.domain() != null) index(change.domain());
+        else fields.put(change.field().cdeKey(), change.field());
+        events.add(change.event());
+      }
+    }
+  }
+
+  public Optional<DomainEntry> domain(DomainKey key) {
+    return Optional.ofNullable(domains.get(key.asString()));
+  }
+
+  /** The published revisions of every version of one domain, newest CEDAR version last. */
+  public List<DomainEntry> series(String domainPublicId) {
+    List<DomainEntry> series = new ArrayList<>();
+    for (DomainEntry entry : byPublicId.getOrDefault(domainPublicId, Map.of()).values()) {
+      if (entry.publicId().equals(domainPublicId) && entry.published() && entry.cedarVersion() != null) {
+        series.add(entry);
+      }
+    }
+    series.sort(Comparator.comparing(DomainEntry::cedarVersion, Versions::compareCedar));
+    return series;
+  }
+
+  public Optional<FieldEntry> field(String cdePublicId, String cdeVersion) {
+    return Optional.ofNullable(fields.get(cdePublicId + "v" + cdeVersion));
+  }
+
+  public List<DomainEntry> domains() {
+    return List.copyOf(domains.values());
+  }
+
+  public List<FieldEntry> fields() {
+    return List.copyOf(fields.values());
+  }
+
+  public List<ObjectNode> events() {
+    return List.copyOf(events);
+  }
+
+  public void putDomain(DomainEntry entry, String operation) throws IOException {
+    ObjectNode change = event(operation, entry.key().subject(), entry.constraintId(), entry.cedarVersion());
+    append(new Change(change, entry, null));
+    index(entry);
+    events.add(change);
+  }
+
+  public void putField(FieldEntry entry, String operation) throws IOException {
+    ObjectNode change = event(operation, "cde:" + entry.cdeKey(), entry.fieldId(), entry.fieldVersion());
+    append(new Change(change, null, entry));
+    fields.put(entry.cdeKey(), entry);
+    events.add(change);
+  }
+
+  private ObjectNode event(String operation, String subject, String id, String version) {
+    ObjectNode event = F.objectNode();
+    event.put("seq", events.size() + 1);
+    event.put("at", Instant.now().toString());
+    event.put("operation", operation);
+    event.put("subject", subject);
+    event.put("id", id);
+    event.put("version", version);
+    return event;
+  }
+
+  public ObjectNode toJson() {
+    ObjectNode root = F.objectNode();
+    root.put("format", FORMAT);
+    ObjectNode d = root.putObject("domains");
+    domains.forEach((key, e) -> {
+      ObjectNode n = d.putObject(key);
+      n.put("cedarVersion", e.cedarVersion());
+      n.put("constraintId", e.constraintId());
+      n.put("predecessorId", e.predecessorId());
+      n.put("publicId", e.publicId());
+      n.put("ruleDigest", e.ruleDigest());
+      n.put("status", e.status());
+      n.put("version", e.version());
+    });
+    ObjectNode f = root.putObject("fields");
+    fields.forEach((key, e) -> {
+      ObjectNode n = f.putObject(key);
+      n.put("cdePublicId", e.cdePublicId());
+      n.put("cdeVersion", e.cdeVersion());
+      n.put("constraintId", e.constraintId());
+      n.put("constraintVersion", e.constraintVersion());
+      n.put("fieldId", e.fieldId());
+      n.put("fieldVersion", e.fieldVersion());
+      n.put("predecessorId", e.predecessorId());
+      n.put("predecessorVersion", e.predecessorVersion());
+      n.put("snapshotFile", e.snapshotFile());
+      n.put("stage", e.stage());
+    });
+    ArrayNode log = root.putArray("events");
+    events.forEach(log::add);
+    return root;
+  }
+
+  /** A digest of the domain and field entries. The event log does not participate. */
+  public String stateDigest() {
+    ObjectNode state = toJson();
+    state.remove("events");
+    return "sha256:" + org.metadatacenter.cadsr.ingestor.direct.mapping.Canonical.sha256(
+        org.metadatacenter.cadsr.ingestor.direct.mapping.Canonical.text(state));
+  }
+
+  /** Writes the ledger through a temporary file and an atomic rename, so a crash never leaves a partial file. */
+  public void save() throws IOException {
+    if (path == null) {
+      return;
+    }
+    Path parent = path.toAbsolutePath().getParent();
+    Files.createDirectories(parent);
+    Path temporary = Files.createTempFile(parent, ".ledger", ".tmp");
+    MAPPER.writeValue(temporary.toFile(), toJson());
+    try (var checkpoint = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+      checkpoint.force(true);
+    }
+    try {
+      Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    } catch (AtomicMoveNotSupportedException e) {
+      Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
+    }
+    Files.deleteIfExists(journal());
+  }
+
+  public void checkpoint() throws IOException {
+    if (path != null && Files.exists(journal())) save();
+  }
+
+  private static String text(JsonNode node, String name) {
+    JsonNode value = node.get(name);
+    return value == null || value.isNull() ? null : value.asText();
+  }
+}

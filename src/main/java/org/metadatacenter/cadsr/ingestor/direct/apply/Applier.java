@@ -1,0 +1,468 @@
+package org.metadatacenter.cadsr.ingestor.direct.apply;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarCallException;
+import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarClient;
+import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarClient.Versioned;
+import org.metadatacenter.cadsr.ingestor.direct.mapping.Canonical;
+import org.metadatacenter.cadsr.ingestor.direct.mapping.RuleComparator;
+import org.metadatacenter.cadsr.ingestor.direct.mapping.YamlEmitter;
+import org.metadatacenter.cadsr.ingestor.direct.model.DomainKey;
+import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
+import org.metadatacenter.cadsr.ingestor.direct.model.Finding;
+import org.metadatacenter.cadsr.ingestor.direct.plan.ImportPlan;
+import org.metadatacenter.cadsr.ingestor.direct.plan.ImportPlan.DomainPlan;
+import org.metadatacenter.cadsr.ingestor.direct.plan.ImportPlan.FieldPlan;
+import org.metadatacenter.cadsr.ingestor.direct.plan.Inventory;
+import org.metadatacenter.cadsr.ingestor.direct.state.Ledger;
+import org.metadatacenter.cadsr.ingestor.direct.state.Ledger.DomainEntry;
+import org.metadatacenter.cadsr.ingestor.direct.state.Ledger.FieldEntry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Executes an {@link ImportPlan} against CEDAR. Definitions are written first, in key order so that a domain's
+ * versions form one series, and fields afterwards. The ledger is saved after every successful write, and every
+ * write is verified by reading the stored result back. A failure stops only the affected domain or field; its
+ * existing field stays as it was. The run aborts once the failure budget is spent.
+ *
+ * <p>The applier never deletes, never detaches a binding and never writes to a published revision. A published
+ * field gains a successor revision; templates and recorded answers that use the earlier revision are untouched.
+ */
+public final class Applier {
+
+  private static final Logger logger = LoggerFactory.getLogger(Applier.class);
+  private static final JsonNodeFactory F = JsonNodeFactory.instance;
+  private static final ObjectMapper PRETTY = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+
+  /** The {@code _valueConstraints} keys that hold rules. They are removed from a field before it is bound. */
+  public static final Set<String> FIELD_RULE_KEYS = Set.of(
+      "classes", "ontologies", "valueSets", "branches", "literals", "actions", "exclusions",
+      "minLength", "maxLength", "regex", "numberType", "unitOfMeasure", "decimalPlace", "minValue", "maxValue",
+      "temporalType", "values", "exclude", "datatype");
+
+  public static final String BOUND_MODEL_VERSION = "1.7.0";
+
+  private record Target(String id, String version) {
+  }
+
+  private final CedarClient client;
+  private final Ledger ledger;
+  private final String constraintFolderId;
+  private final String fieldFolderId;
+  private final Path snapshotDirectory;
+  private final int maxFailures;
+
+  private final List<Finding> findings = new ArrayList<>();
+  private final ArrayNode outcomes = F.arrayNode();
+  private final Map<DomainKey, Target> targets = new HashMap<>();
+  private int writes;
+  private int failures;
+  private boolean aborted;
+
+  public Applier(CedarClient client, Ledger ledger, String constraintFolderId, String fieldFolderId,
+                 Path snapshotDirectory, int maxFailures) {
+    this.client = Objects.requireNonNull(client);
+    this.ledger = Objects.requireNonNull(ledger);
+    this.constraintFolderId = Objects.requireNonNull(constraintFolderId);
+    this.fieldFolderId = Objects.requireNonNull(fieldFolderId);
+    this.snapshotDirectory = snapshotDirectory;
+    this.maxFailures = maxFailures;
+  }
+
+  /** The outcome of an apply run. */
+  public record Result(int writes, int failures, boolean aborted, List<Finding> findings, ObjectNode report) {
+  }
+
+  public Result apply(ImportPlan plan) {
+    if (plan.destination != null && !plan.destination.equals(
+        Inventory.Destination.of(client, constraintFolderId, fieldFolderId))) {
+      throw new IllegalArgumentException("The resource server or target folders differ from the reviewed plan");
+    }
+    if (!plan.liveInventory) {
+      throw new IllegalArgumentException("A plan computed without a CEDAR inventory cannot be applied");
+    }
+    for (DomainPlan domain : plan.domains) {
+      if (aborted) {
+        break;
+      }
+      applyDomain(domain);
+    }
+    for (FieldPlan field : plan.fields) {
+      if (aborted) {
+        break;
+      }
+      applyField(plan, field);
+    }
+    try {
+      ledger.checkpoint();
+    } catch (IOException e) {
+      throw new UncheckedIOException("Could not checkpoint the import. Keep the ledger and its pending file.", e);
+    }
+    ObjectNode report = F.objectNode();
+    report.put("format", "cadsr-direct-apply/1");
+    report.put("planDigest", plan.digest());
+    report.put("writes", writes);
+    report.put("failures", failures);
+    report.put("aborted", aborted);
+    report.set("outcomes", outcomes);
+    ArrayNode findingArray = report.putArray("findings");
+    findings.forEach(f -> findingArray.add(f.toJson()));
+    return new Result(writes, failures, aborted, List.copyOf(findings), report);
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Definitions
+
+  private void applyDomain(DomainPlan domain) {
+    String subject = domain.key.subject();
+    try {
+      switch (domain.action) {
+        case REUSE -> {
+          targets.put(domain.key, new Target(domain.targetId, domain.targetVersion));
+          outcome(subject, "REUSE", "unchanged", domain.targetId, domain.targetVersion, null);
+        }
+        case CREATE -> create(domain);
+        case REVISE -> revise(domain);
+        case PUBLISH_DRAFT -> publishDraft(domain, domain.draftId, domain.predecessorId);
+        case NONE -> outcome(subject, "NONE", "skipped", null, null, domain.reasonCode);
+        default -> throw new IllegalStateException("Unknown action " + domain.action);
+      }
+    } catch (CedarCallException | VerificationException e) {
+      fail(subject, domain.action.name(), "domain-write-failed", e.getMessage());
+    } catch (IOException e) {
+      throw new UncheckedIOException("The ledger could not be saved; stop and inspect it before retrying", e);
+    }
+  }
+
+  private void create(DomainPlan domain) throws CedarCallException, IOException, VerificationException {
+    DomainMapping mapping = domain.mapping;
+    ObjectNode yaml = F.objectNode();
+    yaml.put("type", "value-constraint");
+    yaml.put("name", mapping.name());
+    yaml.put("description", mapping.description());
+    yaml.setAll(mapping.rules().deepCopy());
+    Versioned draft = client.createValueConstraint(constraintFolderId, YamlEmitter.write(yaml));
+    writes++;
+    String id = draft.id();
+    if (id == null) {
+      throw new VerificationException("The create response carried no identity.");
+    }
+    ledger.putDomain(entry(domain, id, "draft", null), "constraint-draft-created");
+    publishDraft(domain, id, null);
+  }
+
+  private void revise(DomainPlan domain) throws CedarCallException, IOException, VerificationException {
+    String predecessor = domain.predecessorId;
+    if (predecessor == null && domain.predecessorKey != null) {
+      Target planned = targets.get(domain.predecessorKey);
+      predecessor = planned == null ? null : planned.id();
+    }
+    if (predecessor == null) {
+      throw new VerificationException("The predecessor revision " + domain.predecessorKey
+          + " was not published in this run.");
+    }
+    String draftId = client.createDraftSuccessor(predecessor, domain.newVersion, constraintFolderId);
+    writes++;
+    ledger.putDomain(entry(domain, draftId, "draft", predecessor), "constraint-successor-created");
+    publishDraft(domain, draftId, predecessor);
+  }
+
+  private void publishDraft(DomainPlan domain, String draftId, String predecessor)
+      throws CedarCallException, IOException, VerificationException {
+    DomainMapping mapping = domain.mapping;
+    Versioned draft = client.getValueConstraint(draftId);
+    String status = draft.body().path("bibo:status").asText();
+    if (Inventory.PUBLISHED.equals(status)) {
+      throw new VerificationException("Revision " + draftId + " is already published; it cannot be rewritten.");
+    }
+    if (!mapping.ruleDigest().equals(Canonical.ruleDigest(draft.body().get("_valueConstraints")))
+        || !mapping.name().equals(draft.body().path("schema:name").asText())) {
+      ObjectNode body = draft.body().deepCopy();
+      body.put("schema:name", mapping.name());
+      body.put("schema:description", mapping.description());
+      body.set("_valueConstraints", mapping.rules().deepCopy());
+      draft = client.replaceValueConstraint(draftId, body, draft.etag());
+      writes++;
+      if (draft.etag() == null || draft.body().path("_valueConstraints").isMissingNode()) {
+        draft = client.getValueConstraint(draftId);
+      }
+    }
+    String stored = Canonical.ruleDigest(draft.body().get("_valueConstraints"));
+    if (!mapping.ruleDigest().equals(stored)) {
+      throw new VerificationException("Draft " + draftId + " stores rule digest " + stored + ", not "
+          + mapping.ruleDigest() + ". It is left unpublished.");
+    }
+    Versioned published = client.publishValueConstraint(draftId, domain.newVersion, draft.etag());
+    writes++;
+    JsonNode body = published.body();
+    if (!Inventory.PUBLISHED.equals(body.path("bibo:status").asText())
+        || !domain.newVersion.equals(body.path("pav:version").asText())
+        || !mapping.ruleDigest().equals(Canonical.ruleDigest(body.get("_valueConstraints")))) {
+      throw new VerificationException("Revision " + draftId + " did not read back as published version "
+          + domain.newVersion + " with the planned rules.");
+    }
+    ledger.putDomain(new DomainEntry(domain.key.publicId(), domain.key.version(), mapping.ruleDigest(), draftId,
+        domain.newVersion, "published", predecessor), "constraint-published");
+    targets.put(domain.key, new Target(draftId, domain.newVersion));
+    outcome(domain.key.subject(), domain.action.name(), "published", draftId, domain.newVersion, null);
+  }
+
+  private static DomainEntry entry(DomainPlan domain, String id, String status, String predecessor) {
+    return new DomainEntry(domain.key.publicId(), domain.key.version(), domain.mapping.ruleDigest(), id,
+        domain.newVersion, status, predecessor);
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Fields
+
+  private void applyField(ImportPlan plan, FieldPlan field) {
+    String subject = "cde:" + field.cdeKey();
+    if (!field.writes()) {
+      outcome(subject, field.action.name(), field.action == ImportPlan.FieldAction.ALREADY_BOUND ? "unchanged"
+          : "skipped", field.existingId, field.existingVersion, field.reasonCode);
+      return;
+    }
+    Target target = targets.get(field.domainKey);
+    DomainPlan domain = plan.domain(field.domainKey);
+    if (target == null || domain == null) {
+      String detail = "Value domain " + field.domainKey + " was not published in this run. "
+          + (field.existingId == null ? "No field was created." : "Field " + field.existingId + " is retained.");
+      findings.add(Finding.error("domain-not-available", subject, detail));
+      outcome(subject, field.action.name(), "skipped", field.existingId, field.existingVersion,
+          "domain-not-available");
+      return;
+    }
+    try {
+      switch (field.action) {
+        case CREATE_BOUND -> createBound(field, target, domain.mapping);
+        case UPDATE_DRAFT -> bindDraft(field, field.existingId, target, domain.mapping, field.existingId,
+            field.existingVersion, true);
+        case SUCCESSOR_AND_BIND -> {
+          String draftId = client.createDraftSuccessor(field.existingId, field.publishVersion, fieldFolderId);
+          writes++;
+          ledger.putField(fieldEntry(field, draftId, field.publishVersion, "created", target, field.existingId,
+              field.existingVersion, null), "field-successor-created");
+          bindDraft(field, draftId, target, domain.mapping, field.existingId, field.existingVersion, false);
+        }
+        case PUBLISH_BOUND_DRAFT -> {
+          // Resumes a field whose creation was interrupted: complete its metadata if needed, then publish.
+          Versioned draft = completeMetadata(field, field.existingId, client.getField(field.existingId));
+          publishAndVerify(field, field.existingId, draft.etag(), target, domain.mapping, null, null, null);
+          attachCategories(field, field.existingId);
+        }
+        default -> throw new IllegalStateException("Unexpected field action " + field.action);
+      }
+    } catch (CedarCallException | VerificationException e) {
+      fail(subject, field.action.name(), "field-write-failed", e.getMessage()
+          + (field.existingId == null ? "" : " Field " + field.existingId + " is retained."));
+    } catch (IOException e) {
+      throw new UncheckedIOException("The ledger could not be saved; stop and inspect it before retrying", e);
+    }
+  }
+
+  private void createBound(FieldPlan field, Target target, DomainMapping mapping)
+      throws CedarCallException, IOException, VerificationException {
+    ObjectNode yaml = F.objectNode();
+    yaml.put("type", field.fieldType);
+    yaml.put("name", field.name);
+    yaml.put("description", field.description);
+    ObjectNode constraint = yaml.putObject("constraint");
+    constraint.put("id", target.id());
+    constraint.put("version", target.version());
+    Versioned created = client.createField(fieldFolderId, YamlEmitter.write(yaml));
+    writes++;
+    String id = created.id();
+    if (id == null) {
+      throw new VerificationException("The field create response carried no identity.");
+    }
+    ledger.putField(fieldEntry(field, id, created.body().path("pav:version").asText(null), "created", target, null,
+        null, null), "field-created");
+    if (created.etag() == null) {
+      created = client.getField(id);
+    }
+    Versioned completed = completeMetadata(field, id, created);
+    publishAndVerify(field, id, completed.etag(), target, mapping, null, null, null);
+    attachCategories(field, id);
+  }
+
+  /**
+   * Writes the CDE metadata the minimal YAML create cannot carry: the CDE public ID as {@code schema:identifier},
+   * which later runs use to find the field, and the question texts as preferred and alternate labels.
+   */
+  private Versioned completeMetadata(FieldPlan field, String id, Versioned current) throws CedarCallException {
+    ObjectNode body = current.body().deepCopy();
+    boolean changed = false;
+    if (!field.cdePublicId.equals(body.path("schema:identifier").asText(null))) {
+      body.put("schema:identifier", field.cdePublicId);
+      changed = true;
+    }
+    if (field.preferredQuestion != null
+        && !field.preferredQuestion.equals(body.path("skos:prefLabel").asText(null))) {
+      body.put("skos:prefLabel", field.preferredQuestion);
+      changed = true;
+    }
+    if (!field.alternateQuestions.isEmpty() && !body.has("skos:altLabel")) {
+      ArrayNode alternates = body.putArray("skos:altLabel");
+      field.alternateQuestions.forEach(alternates::add);
+      changed = true;
+    }
+    if (!changed) {
+      return current;
+    }
+    Versioned completed = client.replaceField(id, body, current.etag());
+    writes++;
+    return completed.etag() == null ? client.getField(id) : completed;
+  }
+
+  private void attachCategories(FieldPlan field, String id) {
+    if (field.cedarCategoryIds.isEmpty()) {
+      return;
+    }
+    try {
+      client.attachCategories(id, field.cedarCategoryIds);
+      writes++;
+    } catch (CedarCallException e) {
+      findings.add(Finding.warning("category-attach-failed", "cde:" + field.cdeKey(),
+          "Field " + id + " is bound and published, but its categories were not attached: " + e.getMessage()));
+    }
+  }
+
+  private void bindDraft(FieldPlan field, String draftId, Target target, DomainMapping mapping,
+                         String predecessorId, String predecessorVersion, boolean inPlace)
+      throws CedarCallException, IOException, VerificationException {
+    Versioned draft = client.getField(draftId);
+    if (Inventory.PUBLISHED.equals(draft.body().path("bibo:status").asText())) {
+      throw new VerificationException("Field " + draftId + " is published and cannot be rebound in place.");
+    }
+    String snapshot = inPlace ? snapshot(field, draft.body()) : null;
+    ObjectNode body = bind(draft.body(), target.id(), target.version());
+    Versioned bound = client.replaceField(draftId, body, draft.etag());
+    writes++;
+    if (bound.etag() == null) {
+      bound = client.getField(draftId);
+    }
+    ledger.putField(fieldEntry(field, draftId, bound.body().path("pav:version").asText(null), "bound", target,
+        inPlace ? null : predecessorId, inPlace ? null : predecessorVersion, snapshot), "field-bound");
+    publishAndVerify(field, draftId, bound.etag(), target, mapping, inPlace ? null : predecessorId,
+        inPlace ? null : predecessorVersion, snapshot);
+  }
+
+  private void publishAndVerify(FieldPlan field, String id, String etag, Target target, DomainMapping mapping,
+                                String predecessorId, String predecessorVersion, String snapshot)
+      throws CedarCallException, IOException, VerificationException {
+    Versioned stored;
+    if (field.publishVersion != null) {
+      stored = client.publishField(id, field.publishVersion, etag);
+      writes++;
+    } else {
+      stored = client.getField(id);
+    }
+    JsonNode body = stored.body();
+    List<String> problems = new ArrayList<>();
+    if (!target.id().equals(body.path("_valueConstraintRef").path("id").asText(null))
+        || !target.version().equals(body.path("_valueConstraintRef").path("version").asText(null))) {
+      problems.add("The stored binding is " + body.path("_valueConstraintRef") + ".");
+    }
+    problems.addAll(RuleComparator.verifyProjection(body.get("_valueConstraints"), mapping));
+    String version = body.path("pav:version").asText(null);
+    if (field.publishVersion != null && !Inventory.PUBLISHED.equals(body.path("bibo:status").asText())) {
+      problems.add("The field did not read back as published.");
+    }
+    String stage = problems.isEmpty() ? "verified" : "verification-failed";
+    ledger.putField(fieldEntry(field, id, version, stage, target, predecessorId, predecessorVersion, snapshot),
+        "field-" + stage);
+    if (!problems.isEmpty()) {
+      throw new VerificationException("Field " + id + " failed verification: " + problems);
+    }
+    outcome("cde:" + field.cdeKey(), field.action.name(), "bound", id, version, null);
+  }
+
+  /**
+   * A copy of a field with the exact binding added and its inline rule keys removed. Local flags such as
+   * {@code requiredValue}, {@code multipleChoice} and {@code defaultValue} stay. The server inserts the verified
+   * effective rules of the bound revision.
+   */
+  public static ObjectNode bind(JsonNode field, String constraintId, String constraintVersion) {
+    ObjectNode body = field.deepCopy();
+    ObjectNode reference = body.putObject("_valueConstraintRef");
+    reference.put("id", constraintId);
+    reference.put("version", constraintVersion);
+    JsonNode constraints = body.get("_valueConstraints");
+    if (constraints instanceof ObjectNode object) {
+      FIELD_RULE_KEYS.forEach(object::remove);
+    } else {
+      body.putObject("_valueConstraints");
+    }
+    body.put("schema:schemaVersion", BOUND_MODEL_VERSION);
+    return body;
+  }
+
+  private String snapshot(FieldPlan field, JsonNode original) throws IOException {
+    if (snapshotDirectory == null) {
+      return null;
+    }
+    Files.createDirectories(snapshotDirectory);
+    String name = "field-" + field.cdeKey().replaceAll("[^A-Za-z0-9._-]", "_") + "-"
+        + Canonical.sha256(Canonical.text(original)).substring(0, 12) + ".json";
+    Path file = snapshotDirectory.resolve(name);
+    if (!Files.exists(file)) {
+      Files.writeString(file, PRETTY.writeValueAsString(original));
+    }
+    return name;
+  }
+
+  private static FieldEntry fieldEntry(FieldPlan field, String id, String version, String stage, Target target,
+                                       String predecessorId, String predecessorVersion, String snapshot) {
+    return new FieldEntry(field.cdePublicId, field.cdeVersion, id, version, stage, target.id(), target.version(),
+        predecessorId, predecessorVersion, snapshot);
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Bookkeeping
+
+  private void outcome(String subject, String action, String result, String id, String version, String detail) {
+    ObjectNode n = outcomes.addObject();
+    n.put("action", action);
+    n.put("detail", detail);
+    n.put("id", id);
+    n.put("outcome", result);
+    n.put("subject", subject);
+    n.put("version", version);
+  }
+
+  private void fail(String subject, String action, String code, String detail) {
+    failures++;
+    logger.error("{} {} failed: {}", subject, action, detail);
+    findings.add(Finding.error(code, subject, detail));
+    outcome(subject, action, "failed", null, null, detail);
+    if (failures >= maxFailures) {
+      aborted = true;
+      findings.add(Finding.error("failure-budget-spent", "run", failures + " failures reached the limit of "
+          + maxFailures + ". The run stopped; rerun the dry run to see the remaining work."));
+    }
+  }
+
+  /** A write succeeded but its stored result does not match the plan. */
+  static final class VerificationException extends Exception {
+    VerificationException(String message) {
+      super(message);
+    }
+  }
+}

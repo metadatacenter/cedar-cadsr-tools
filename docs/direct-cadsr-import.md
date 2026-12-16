@@ -1,0 +1,255 @@
+# Direct caDSR Import
+
+The legacy CDE updater turns every caDSR value domain into terms of a generated OWL ontology, the CADSR-VS
+ontology, and loads that ontology into BioPortal so that CEDAR fields can refer to it. A field's permissible values
+therefore depend on an external terminology service and on an ontology rebuild after every caDSR release.
+
+The direct importer removes that dependency. It publishes each caDSR value domain as a standalone CEDAR value
+constraint and binds each CDE field to the exact published revision of its domain. The importer produces no
+ontology, loads nothing into BioPortal and calls no terminology route. It talks only to the CEDAR resource server.
+
+The direct importer runs beside the legacy tools and shares no state with them. The legacy updater stays in place
+until the direct path reaches parity. The direct path still needs one legacy step, the category update.
+
+## How caDSR Records Become CEDAR Artifacts
+
+A caDSR value domain is identified by its public ID and version, such as `2015552v3`. The importer maps every
+distinct domain key once, however many CDEs use it, and publishes one value constraint for it. All CDEs that share
+the domain bind to that one revision. The constraint is named after the domain, with the key as a suffix, for
+example `Smoking status (2015552v3)`. The suffix lets a later run recognize the revision even when its local
+records are lost.
+
+The value domain determines which CEDAR rules the importer can represent.
+
+- An enumerated domain becomes an explicit coded list. Each permissible value becomes one entry, labeled with its
+  value meaning and identified by an IRI that the importer mints from the domain public ID and the exact code.
+- A non-enumerated character domain becomes a string constraint with the source's minimum and maximum lengths.
+- A non-enumerated numeric domain becomes a number constraint with its number type, bounds, decimal places and unit.
+
+An answer IRI has the form `<namespace><domain public ID>/codes/<percent-encoded code>`. It depends on nothing else,
+so a new label, a new domain version or a corrected concept mapping leaves the identity of an answer unchanged.
+Codes are kept exactly as caDSR states them, so `01` and `1` remain different answers.
+
+A new version of a caDSR domain becomes a new revision of the same value constraint series. The first revision of a
+series is published as version 1.0.0, and each later domain version raises the minor version. A revision is never
+rewritten after publication. When the same domain version arrives with different rules, the importer reports a
+conflict and publishes nothing for that key.
+
+A CDE becomes a field whose `schema:identifier` is the CDE public ID and whose version is the CDE version padded to
+three parts, as in the legacy tool. The preferred question text becomes the field's preferred label, and the
+alternate question texts become alternate labels. Only CDEs with workflow status `RELEASED` are imported, again as in
+the legacy tool.
+
+### Existing Fields
+
+A field the legacy updater created keeps its identity. A published legacy field is immutable, so the importer
+creates its successor revision, binds the successor and publishes it with the next patch version. Templates and
+recorded answers that use the earlier revision are untouched. A draft field is bound in place after the importer
+saves a copy of the original.
+
+Before it rebinds an existing field, the importer compares the field's current rules with the new ones. A new
+definition that accepts more answers than the field does today would silently widen the field, so the importer
+retains the field unless the operator passes `--allow-widening`. A field whose answers are stored with a different
+shape, such as a text field for a coded domain, is always retained. Legacy fields that point at the CADSR-VS value
+sets cannot be compared without BioPortal. The plan marks them `UNVERIFIABLE` with a warning, and the importer
+rebinds them.
+
+### What Is Not Converted
+
+Some domains have no faithful value constraint today. Date, time, boolean and URI domains, domains with an empty or
+ambiguous enumeration, and domains whose stated bounds contradict each other are reported as unsupported. Their CDEs
+are not converted, and an existing field for such a CDE is retained unchanged. The plan lists every such CDE with a
+reason code.
+
+caDSR states a display format, such as `YYYY-MM-DD`, but no pattern. The importer reports the format and does not
+invent a regular expression.
+
+## Before You Start
+
+Prepare the import with these prerequisites.
+
+- A build of this repository with Java 17 and Maven.
+- A CEDAR API key of the caDSR administrator user, held in an environment variable. The default variable is
+  `CEDAR_CADSR_ADMIN_USER_API_KEY`. The key never appears on the command line or in any output file.
+- Two CEDAR folders that the administrator user can write to. One folder holds the value constraints and the other
+  holds the CDE fields. For a first migration, the field folder is the folder the legacy updater used, so that the
+  importer finds the existing fields.
+- The caDSR CDE export as XML files, ZIP archives or a directory of either.
+- A private work directory. It holds the plan, the ledger and the reports of every run, and it must survive between
+  runs.
+
+Refresh the existing CEDAR caDSR categories using the category-only workflow before importing fields.
+The direct importer uses these categories to classify new fields. Keep credentials out of command history.
+
+## Running an Import
+
+Every import follows the same three steps: a dry run produces a plan, the operator reviews it, and an apply run
+executes exactly that plan.
+
+### Dry Run
+
+A dry run reads the export and the current CEDAR state and writes the plan. It makes only read requests.
+
+    mvn exec:java@cedar-cadsr-direct-import -Dexec.args="--source /data/xml_cde.zip --work-dir /secure/cadsr-work --server staging --constraint-folder <constraint-folder-id> --field-folder <field-folder-id>"
+
+The dry run prints the plan digest. Look in the work directory for both reports.
+
+- `plan.json` lists every domain and every CDE with the action planned for it, every finding, and summary
+  statistics. It contains no timestamps and no local paths, so the same inputs always produce the same plan and the
+  same digest.
+- `crosswalk.json` lists, for every coded entry, the caDSR code, the answer IRI, the value meaning identity, the
+  concept codes and the identifier the legacy tool used for the same answer.
+
+For a first look without CEDAR access, add `--offline`. An offline plan treats CEDAR as empty and cannot be applied.
+
+### Reviewing the Plan
+
+Read the domain state and action together to see which definitions will change.
+
+| Action | Meaning |
+|---|---|
+| `CREATE` | Publish the first revision of a new series. |
+| `REVISE` | Publish the next revision of an existing series. |
+| `PUBLISH_DRAFT` | Publish a draft that an interrupted run left behind. |
+| `REUSE` | The exact revision is already published. Nothing is written. |
+| `NONE` | Nothing is published. The `reasonCode` says why. |
+
+The field action tells you what will happen to each CDE.
+
+| Action | Meaning |
+|---|---|
+| `CREATE_BOUND` | Create, bind and publish a new field, then attach its categories. |
+| `SUCCESSOR_AND_BIND` | Create the successor of a published field, bind and publish it. |
+| `UPDATE_DRAFT` | Bind a draft field in place and publish it. |
+| `PUBLISH_BOUND_DRAFT` | Publish a bound draft that an interrupted run left behind. |
+| `ALREADY_BOUND` | The field is bound to the exact revision. Nothing is written. |
+| `RETAIN` | The existing field stays as it is. The `reasonCode` says why. |
+| `UNCONVERTED` | No field exists and none is created. The `reasonCode` says why. |
+
+Read the findings with severity `ERROR` first. They name every conflict, every refused widening and every domain
+that cannot be converted. The statistics show how many domains are shared, how large the coded lists are and how
+many fields each action affects. `retirementCandidates` lists fields in the field folder whose CDE version no longer
+appears in the export. The importer never retires them itself.
+
+### Apply
+
+An apply run repeats the dry run and refuses to write unless the new plan has the reviewed digest. Pass the digest
+from the reviewed dry run.
+
+    mvn exec:java@cedar-cadsr-direct-import -Dexec.args="--mode apply --plan-digest sha256:<digest> --source /data/xml_cde.zip --work-dir /secure/cadsr-work --server staging --constraint-folder <constraint-folder-id> --field-folder <field-folder-id>"
+
+The digest covers source files, mapping options, ledger state, inventory, resource server and both folder IDs.
+Changing any of those inputs invalidates the reviewed plan. The importer then
+writes the new plan, writes nothing to CEDAR and exits with status 2. Review the new plan and apply with its digest.
+
+Writing to production also requires `--allow-production`.
+
+The importer publishes definitions before fields and checks the saved rules. The operation spans multiple
+requests. A failure may leave a draft or an already published revision. The importer stops after 25 failed
+items by default. Use `--max-failures` to change the limit.
+
+Inspect `apply-<digest prefix>.json` for individual outcomes and `reconciliation.json` for the updated plan.
+`reconciled` describes a stable replay with no pending writes or binding discrepancies. `complete` also requires
+a nonempty live catalog without errors, retained fields or unconverted CDEs. A stable replay can still leave
+unsupported CDEs unconverted.
+
+### Reconcile
+
+Recompute the report without writing to CEDAR.
+
+    mvn exec:java@cedar-cadsr-direct-import -Dexec.args="--mode reconcile --source /data/xml_cde.zip --work-dir /secure/cadsr-work --server staging --constraint-folder <constraint-folder-id> --field-folder <field-folder-id>"
+
+Review the unconverted CDEs and compare each rebound field with its predecessor. Check any change in
+permissible answers against the original records before migration.
+
+Use the exit status to decide whether to proceed.
+
+| Status | Meaning |
+|---|---|
+| 0 | Success. After apply or reconcile, conversion is complete. Review warnings separately. |
+| 1 | Invalid options. |
+| 2 | A changed plan, missing production opt-in or failed read stopped the run. |
+| 3 | The apply run had failed items. |
+| 4 | Conversion is incomplete. Review excluded CDEs even if no writes remain. |
+
+## Retries and Recovery
+
+Run one importer per work directory and destination at a time. Keep the work directory private.
+During apply the importer appends each recorded change to `ledger.json.pending` and flushes it to disk.
+At the end it replaces `ledger.json` with a complete checkpoint and removes the pending file. Back up both
+files together when both exist. A subsequent run replays pending changes, including when the first run stopped
+before the initial checkpoint. On a truncated or inconsistent journal, stop and compare the last changes with
+CEDAR before recovering from backup.
+
+To retry after a failure or an interruption, run the dry run again and apply the new plan. Completed work plans as
+`REUSE` or `ALREADY_BOUND`, and interrupted work resumes where it stopped. A draft value constraint that was created
+but not published plans as `PUBLISH_DRAFT`, and a bound field draft plans as `PUBLISH_BOUND_DRAFT`. Inspect any interrupted creation before retrying.
+
+When the ledger is lost, the importer recovers from CEDAR itself. A published revision whose name carries the domain
+key and whose rules are identical to the planned ones is adopted, and the plan marks it `recovered`. A revision whose
+name carries the key but whose rules differ is reported as a conflict for review. Fields are recovered through their
+`schema:identifier` and version.
+
+When the ledger names a revision that CEDAR no longer returns, or one whose rules have changed, the importer blocks
+that domain. Investigate the revision in CEDAR before you edit the ledger.
+
+## Rollback
+
+Use `rollback.json` from apply or reconcile to identify the revisions involved before undoing any changes.
+
+- `fieldSuccessors` lists successor revisions with their published predecessors. To roll back, stop using the
+  successor in templates. The predecessor is unchanged.
+- `fieldsBoundInPlace` lists draft fields that were bound in place, with the file under `snapshots/` that holds each
+  original. To roll back, restore the original content from the snapshot.
+- `fieldsCreated` lists fields the importer created. They can be deleted while no template uses them.
+- `constraints` lists the value constraint revisions. A published revision can be deleted only when no field binds
+  it.
+
+The importer never deletes anything and never detaches a binding, so rollback is a manual and reviewed step.
+
+## Options
+
+Choose an export, work directory and destination.
+
+| Option | Meaning |
+|---|---|
+| `--source <path>` | An XML file, a ZIP archive or a directory. Repeatable. Required. |
+| `--work-dir <dir>` | The private work directory. Required. |
+| `--mode <mode>` | `dry-run` (default), `apply` or `reconcile`. |
+| `--server <name>` | `local`, `staging` or `production`. |
+| `--resource-server-url <url>` | An explicit resource server URL. Omit `--server` when specifying the URL. |
+| `--apikey-env <variable>` | The environment variable that holds the API key. |
+| `--constraint-folder <folder>` | The folder of the value constraints. |
+| `--field-folder <folder>` | The folder of the CDE fields. |
+| `--offline` | Plan without CEDAR access. Dry run only. |
+
+The following options control writes and request timeouts.
+
+| Option | Meaning |
+|---|---|
+| `--plan-digest <digest>` | The reviewed plan digest. Required for apply. |
+| `--allow-production` | Permits apply against production. |
+| `--max-failures <n>` | The number of failed items after which an apply run stops. Default 25. |
+| `--timeout-seconds <s>` | The timeout of each CEDAR request. Default 60. |
+
+Changing any of the following options changes the plan digest.
+
+| Option | Meaning |
+|---|---|
+| `--code-namespace <iri>` | The namespace of answer IRIs. Default `https://repo.metadatacenter.org/cadsr/value-domains/`. Choose it once, because changing it later changes every answer identity. |
+| `--code-source-acronym <acronym>` | The source acronym of coded entries. Default `LOCAL`. |
+| `--exclude-retired-codes` | Leaves permissible values with an end date out of each definition. By default they stay, so that recorded answers remain valid. |
+| `--allow-widening` | Rebinds existing fields even when the new rules accept more answers. |
+
+## Limitations
+
+- The connected test in `cedar-test-artifacts/contracts/value-constraints/coverage/connected` accepts
+  `--cadsr /path/to/cedar-cadsr-tools`. It uses two temporary CEDAR services with disposable stores, synthetic
+  fields and a local terminology stub. Verify the full export on staging and repeat it before reingestion.
+- A successor field carries the next patch version, so its version no longer equals the padded CDE version. Later
+  runs find it by following the successor link from the original field or through the ledger.
+- Categories are attached only to fields the importer creates. A successor revision keeps the categories of its
+  predecessor if the server carries them over. If attaching categories fails, the field stays bound and published
+  and the apply report contains a warning. Categories are not attached again automatically.
+- Date, time, boolean and URI domains are not converted.
+- The forms translator still uses the legacy path.

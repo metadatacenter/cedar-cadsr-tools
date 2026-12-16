@@ -1,0 +1,41 @@
+package org.metadatacenter.cadsr.ingestor.direct.model;
+
+/**
+ * The value-constraint families this importer can publish, with the CEDAR field type that binds to each.
+ */
+public enum ConstraintKind {
+  /** An explicit list of caDSR permissible values, published with datatype {@code iri}. */
+  CODED("iri", "controlled-term-field", "@id"),
+  /** Length rules on a string, published with datatype {@code xsd:string}. */
+  STRING("xsd:string", "text-field", "@value"),
+  /** Numeric type, bounds, precision and unit. The datatype is one of the existing numeric datatypes. */
+  NUMERIC(null, "numeric-field", "@value");
+
+  private final String fixedDatatype;
+  private final String fieldType;
+  private final String instanceKey;
+
+  ConstraintKind(String fixedDatatype, String fieldType, String instanceKey) {
+    this.fixedDatatype = fixedDatatype;
+    this.fieldType = fieldType;
+    this.instanceKey = instanceKey;
+  }
+
+  /** The datatype of every definition of this kind, or null when it varies, as for numbers. */
+  public String fixedDatatype() {
+    return fixedDatatype;
+  }
+
+  /** The YAML type of a field that binds to a definition of this kind. */
+  public String fieldType() {
+    return fieldType;
+  }
+
+  /**
+   * The instance property a compatible existing field declares: {@code @id} for coded answers and {@code @value}
+   * for literal answers. An existing field with the other shape cannot be rebound without changing stored answers.
+   */
+  public String instanceKey() {
+    return instanceKey;
+  }
+}

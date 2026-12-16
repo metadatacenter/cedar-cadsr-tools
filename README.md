@@ -97,6 +97,16 @@ Example of usage with local classifications and CDE files. Note that the identif
 mvn exec:java@cedar-cadsr-updater -Dexec.args="--update-categories --update-cdes --server local --folder 03f2d7f0-a54c-4a37-a0a8-c53159ec4aab --apikey 8d1fdf56f8147054388432716b06e4dac940aa86b326d13e7bfceb17a9ec4b9c --categories-file /var/tmp/xml_cscsi_20205210521.zip --cdes-file /var/tmp/xml_cde_20205210558.zip --ontology-folder /var/tmp/ontology"
 ```
 
+## Direct CDE import
+
+The direct importer publishes each caDSR value domain as a CEDAR value constraint and binds each CDE field to it,
+without the CADSR-VS ontology or BioPortal. It runs beside the CDE updater and defaults to a dry run.
+
+    mvn exec:java@cedar-cadsr-direct-import -Dexec.args="--source <export> --work-dir <dir> --server staging --constraint-folder <folder> --field-folder <folder>"
+
+The [direct import guide](docs/direct-cadsr-import.md) describes the dry run, the apply and reconcile steps, recovery
+and rollback.
+
 ## Usage (Forms translation):
 
     mvn exec:java@cedar-cadsr-form-translate -Dexec.args="[options]"

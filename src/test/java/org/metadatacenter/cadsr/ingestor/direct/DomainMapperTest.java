@@ -1,0 +1,264 @@
+package org.metadatacenter.cadsr.ingestor.direct;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.Test;
+import org.metadatacenter.cadsr.ingestor.direct.mapping.CodeIris;
+import org.metadatacenter.cadsr.ingestor.direct.mapping.DomainMapper;
+import org.metadatacenter.cadsr.ingestor.direct.mapping.ImportOptions;
+import org.metadatacenter.cadsr.ingestor.direct.model.CodedEntry;
+import org.metadatacenter.cadsr.ingestor.direct.model.ConstraintKind;
+import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
+import org.metadatacenter.cadsr.ingestor.direct.model.Finding;
+import org.metadatacenter.cadsr.ingestor.direct.source.CadsrXmlReader;
+import org.metadatacenter.cadsr.ingestor.direct.source.SourceValueDomain;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class DomainMapperTest {
+
+  private static final ImportOptions OPTIONS = ImportOptions.defaults();
+
+  static SourceValueDomain domain(Synthetic.Domain domain) {
+    String xml = Synthetic.export(Synthetic.cde("7000001", "1").domain(domain).xml());
+    return CadsrXmlReader.readXml("synthetic.xml", xml).cdes().get(0).valueDomain();
+  }
+
+  static DomainMapping map(Synthetic.Domain domain) {
+    return new DomainMapper(OPTIONS).map(domain(domain));
+  }
+
+  static List<String> codes(DomainMapping mapping) {
+    return mapping.entries().stream().filter(CodedEntry::member).map(CodedEntry::code).toList();
+  }
+
+  static Set<String> findingCodes(DomainMapping mapping) {
+    return mapping.findings().stream().map(Finding::code).collect(Collectors.toSet());
+  }
+
+  @Test
+  void leadingZerosAndExactCodesStayDistinct() {
+    DomainMapping mapping = map(Synthetic.enumerated("8100001", "1")
+        .pv("01", "First", "6100001").pv("1", "One", "6100002").pv("001", "Triple", "6100003"));
+    assertTrue(mapping.isMapped());
+    assertEquals(ConstraintKind.CODED, mapping.kind());
+    assertEquals(List.of("01", "1", "001"), codes(mapping));
+    Set<String> iris = mapping.entries().stream().map(CodedEntry::iri).collect(Collectors.toSet());
+    assertEquals(3, iris.size());
+    for (CodedEntry entry : mapping.entries()) {
+      assertEquals(entry.code(), CodeIris.code(OPTIONS.codeNamespace(), "8100001", entry.iri()));
+    }
+    JsonNode values = mapping.rules().get("values");
+    assertEquals("iri", mapping.rules().get("datatype").asText());
+    assertEquals(3, values.size());
+    assertEquals("LOCAL", values.get(0).get("sourceAcronym").asText());
+    assertEquals("value", values.get(0).get("termType").asText());
+    assertEquals("First", values.get(0).get("termLabel").asText());
+  }
+
+  @Test
+  void duplicateLabelsKeepDistinctCodes() {
+    DomainMapping mapping = map(Synthetic.enumerated("8100002", "1")
+        .pv("A", "Unknown", "6200001").pv("B", "Unknown", "6200002"));
+    assertTrue(mapping.isMapped());
+    assertEquals(List.of("A", "B"), codes(mapping));
+    assertTrue(findingCodes(mapping).contains("shared-label"));
+  }
+
+  @Test
+  void distinctCodesWithOneMeaningStayDistinct() {
+    DomainMapping mapping = map(Synthetic.enumerated("8100003", "1")
+        .pv("Y", "Yes", "6300001").pv("YES", "Yes", "6300001"));
+    assertTrue(mapping.isMapped());
+    assertEquals(List.of("Y", "YES"), codes(mapping));
+    assertTrue(findingCodes(mapping).contains("shared-meaning"));
+  }
+
+  @Test
+  void valueWithoutConceptAndValueWithSeveralConcepts() {
+    DomainMapping mapping = map(Synthetic.enumerated("8100004", "1")
+        .pv("N", "None", "6400001", "1", null, null)
+        .pv("S", "Spine, Whole", "6400002", "1", "C90001,C90002:C90003", null));
+    assertTrue(mapping.isMapped());
+    CodedEntry none = mapping.entries().get(0);
+    CodedEntry compound = mapping.entries().get(1);
+    assertEquals(List.of(), none.concepts());
+    assertEquals(List.of("C90001", "C90002", "C90003"), compound.concepts());
+    assertEquals("C90001,C90002:C90003", compound.conceptsRaw());
+    // The answer is the code, never the first part of a compound concept.
+    assertEquals("S", CodeIris.code(OPTIONS.codeNamespace(), "8100004", compound.iri()));
+    assertFalse(compound.iri().contains("C90001"));
+    assertEquals(1, none.legacyValueIds().size());
+  }
+
+  @Test
+  void duplicateRowsOfOneMeaningMerge() {
+    DomainMapping mapping = map(Synthetic.enumerated("8100005", "1")
+        .pv("Other", "Other", "6500001").pv("Other", "Other", "6500001").pv("Ulna", "Ulna", "6500002"));
+    assertTrue(mapping.isMapped());
+    assertEquals(List.of("Other", "Ulna"), codes(mapping));
+    assertTrue(findingCodes(mapping).contains("duplicate-rows-merged"));
+  }
+
+  @Test
+  void oneCodeWithTwoMeaningsIsRefused() {
+    DomainMapping mapping = map(Synthetic.enumerated("8100006", "1")
+        .pv("X", "First meaning", "6600001").pv("X", "Second meaning", "6600002"));
+    assertFalse(mapping.isMapped());
+    assertEquals("ambiguous-code", mapping.reasonCode());
+    assertNull(mapping.rules());
+  }
+
+  @Test
+  void retiredCodesAreKeptByDefaultAndExcludedOnRequest() {
+    Synthetic.Domain source = Synthetic.enumerated("8100007", "1")
+        .pv("CUR", "Current", "6700001")
+        .pv("OLD", "Retired", "6700002", "1", "C96700002", "12/31/2021 0:0:0");
+    DomainMapping kept = map(source);
+    assertEquals(List.of("CUR", "OLD"), codes(kept));
+    assertTrue(findingCodes(kept).contains("retired-codes-kept"));
+
+    DomainMapping excluded = new DomainMapper(OPTIONS.withIncludeRetiredCodes(false)).map(domain(source));
+    assertEquals(List.of("CUR"), codes(excluded));
+    assertEquals(2, excluded.entries().size(), "The retired code stays in the crosswalk");
+    assertTrue(excluded.entries().get(1).retired());
+    assertFalse(excluded.entries().get(1).member());
+    assertNotEquals(kept.ruleDigest(), excluded.ruleDigest());
+    assertTrue(findingCodes(excluded).contains("retired-codes-excluded"));
+  }
+
+  @Test
+  void onlyRetiredCodesWithExclusionIsRefusedRatherThanEmpty() {
+    Synthetic.Domain source = Synthetic.enumerated("8100008", "1")
+        .pv("OLD", "Retired", "6800001", "1", null, "1/1/2020 0:0:0");
+    DomainMapping mapping = new DomainMapper(OPTIONS.withIncludeRetiredCodes(false)).map(domain(source));
+    assertFalse(mapping.isMapped());
+    assertEquals("no-current-codes", mapping.reasonCode());
+  }
+
+  @Test
+  void emptyEnumerationIsRefused() {
+    DomainMapping mapping = map(Synthetic.enumerated("8100009", "1"));
+    assertFalse(mapping.isMapped());
+    assertEquals("empty-enumeration", mapping.reasonCode());
+  }
+
+  @Test
+  void listsAboveTheOldThresholdAndLargeListsAreExplicit() {
+    Synthetic.Domain source = Synthetic.enumerated("8100010", "1");
+    for (int i = 0; i < 1500; i++) {
+      source.pv(String.format("%04d", i), "Value " + i, String.valueOf(6900000 + i));
+    }
+    DomainMapping mapping = map(source);
+    assertTrue(mapping.isMapped());
+    assertEquals(1500, mapping.rules().get("values").size());
+    assertEquals("0000", mapping.entries().get(0).code());
+    assertTrue(findingCodes(mapping).contains("large-list"));
+  }
+
+  @Test
+  void digestIgnoresValueOrderButNotLabels() {
+    DomainMapping ab = map(Synthetic.enumerated("8100011", "1").pv("A", "Alpha", "1").pv("B", "Beta", "2"));
+    DomainMapping ba = map(Synthetic.enumerated("8100011", "1").pv("B", "Beta", "2").pv("A", "Alpha", "1"));
+    DomainMapping relabeled = map(Synthetic.enumerated("8100011", "1").pv("A", "Alpha!", "1").pv("B", "Beta", "2"));
+    assertEquals(ab.ruleDigest(), ba.ruleDigest());
+    assertNotEquals(ab.ruleDigest(), relabeled.ruleDigest());
+    assertEquals(ab.entries().get(0).iri(), relabeled.entries().get(0).iri(), "A label change keeps the answer IRI");
+  }
+
+  @Test
+  void stringLengthsMap() {
+    DomainMapping mapping = map(Synthetic.nonEnumerated("8200001", "1", "CHARACTER").lengths("2", "35"));
+    assertTrue(mapping.isMapped());
+    assertEquals(ConstraintKind.STRING, mapping.kind());
+    assertEquals("xsd:string", mapping.rules().get("datatype").asText());
+    assertEquals(2, mapping.rules().get("minLength").asInt());
+    assertEquals(35, mapping.rules().get("maxLength").asInt());
+  }
+
+  @Test
+  void stringPatternIsNeverInvented() {
+    DomainMapping mapping = map(Synthetic.nonEnumerated("8200002", "1", "java.lang.String")
+        .lengths(null, "11").displayFormat("999-99-9999"));
+    assertTrue(mapping.isMapped());
+    assertFalse(mapping.rules().has("regex"));
+    assertTrue(findingCodes(mapping).contains("display-format-not-enforced"));
+  }
+
+  @Test
+  void inconsistentLengthsAreRefused() {
+    DomainMapping mapping = map(Synthetic.nonEnumerated("8200003", "1", "CHARACTER").lengths("9", "3"));
+    assertFalse(mapping.isMapped());
+    assertEquals("inconsistent-length", mapping.reasonCode());
+  }
+
+  @Test
+  void numericBoundsPrecisionAndUnitMap() {
+    DomainMapping mapping = map(Synthetic.nonEnumerated("8300001", "1", "NUMBER")
+        .range("0", "100.0").decimals("1").unit("%"));
+    assertTrue(mapping.isMapped());
+    assertEquals(ConstraintKind.NUMERIC, mapping.kind());
+    assertEquals("xsd:float", mapping.rules().get("datatype").asText());
+    assertEquals(0, new BigDecimal("0").compareTo(mapping.rules().get("minValue").decimalValue()));
+    assertEquals(0, new BigDecimal("100").compareTo(mapping.rules().get("maxValue").decimalValue()));
+    assertEquals(1, mapping.rules().get("decimalPlaces").asInt());
+    assertEquals("%", mapping.rules().get("unit").asText());
+  }
+
+  @Test
+  void numericBoundSpellingDoesNotChangeTheDigest() {
+    DomainMapping a = map(Synthetic.nonEnumerated("8300002", "1", "NUMBER").range("0", "100"));
+    DomainMapping b = map(Synthetic.nonEnumerated("8300002", "1", "NUMBER").range("0.00", "1E+2"));
+    assertEquals(a.ruleDigest(), b.ruleDigest());
+  }
+
+  @Test
+  void integerTypesRefuseFractionalAndOutOfRangeBounds() {
+    assertEquals("invalid-bound",
+        map(Synthetic.nonEnumerated("8300003", "1", "java.lang.Integer").range("0.5", "10")).reasonCode());
+    assertEquals("invalid-bound",
+        map(Synthetic.nonEnumerated("8300004", "1", "java.lang.Short").range("0", "70000")).reasonCode());
+    assertEquals("inconsistent-range",
+        map(Synthetic.nonEnumerated("8300005", "1", "java.lang.Long").range("10", "1")).reasonCode());
+  }
+
+  @Test
+  void impliedBoundsFollowTheLegacyImporter() {
+    DomainMapping octet = map(Synthetic.nonEnumerated("8300006", "1", "UMLOctetv1.0"));
+    assertEquals("xsd:int", octet.rules().get("datatype").asText());
+    assertEquals(0, octet.rules().get("minValue").asInt());
+    assertEquals(255, octet.rules().get("maxValue").asInt());
+    DomainMapping integer = map(Synthetic.nonEnumerated("8300007", "1", "java.lang.Integer").decimals("2"));
+    assertFalse(integer.rules().has("decimalPlaces"));
+    assertTrue(findingCodes(integer).contains("decimal-places-ignored"));
+  }
+
+  @Test
+  void unsupportedFamiliesAreRefusedWithReasons() {
+    List<String> reasons = new ArrayList<>();
+    reasons.add(map(Synthetic.nonEnumerated("8400001", "1", "DATE")).reasonCode());
+    reasons.add(map(Synthetic.nonEnumerated("8400002", "1", "BOOLEAN")).reasonCode());
+    reasons.add(map(Synthetic.nonEnumerated("8400003", "1", "UMLUriv1.0")).reasonCode());
+    reasons.add(map(Synthetic.nonEnumerated("8400004", "1", "HL7INTPOSv3")).reasonCode());
+    reasons.add(map(Synthetic.nonEnumerated("8400005", "1", "binary")).reasonCode());
+    assertEquals(List.of("temporal-binding-unsupported", "boolean-binding-unsupported", "uri-binding-unsupported",
+        "datatype-not-mapped", "datatype-not-mapped"), reasons);
+  }
+
+  @Test
+  void enumeratedDomainIsCodedWhateverItsStorageType() {
+    DomainMapping mapping = map(Synthetic.enumerated("8400006", "1").datatype("NUMBER")
+        .pv("1", "Male", "6010001").pv("2", "Female", "6010002"));
+    assertTrue(mapping.isMapped());
+    assertEquals(ConstraintKind.CODED, mapping.kind());
+  }
+}

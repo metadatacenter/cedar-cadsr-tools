@@ -1,0 +1,316 @@
+package org.metadatacenter.cadsr.ingestor.direct.plan;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarCallException;
+import org.metadatacenter.cadsr.ingestor.direct.cedar.CedarClient;
+import org.metadatacenter.cadsr.ingestor.direct.mapping.Canonical;
+import org.metadatacenter.cadsr.ingestor.direct.model.DomainKey;
+import org.metadatacenter.cadsr.ingestor.direct.model.Finding;
+import org.metadatacenter.cadsr.ingestor.direct.state.Ledger;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+/**
+ * A read-only snapshot of the CEDAR state the plan depends on: the value constraints in the constraint folder, the
+ * generated fields in the field folder, every artifact the ledger names, and the category tree. Loading it makes only
+ * GET requests. An offline inventory is empty and marks the plan as not applicable.
+ */
+public final class Inventory {
+
+  public static final String PUBLISHED = "bibo:published";
+  public static final String DRAFT = "bibo:draft";
+
+  /** A value constraint revision as CEDAR stores it. */
+  public record ConstraintRecord(String id, String name, String version, String status, String previousVersion,
+                                 String ruleDigest, JsonNode body) {
+    public boolean published() {
+      return PUBLISHED.equals(status);
+    }
+  }
+
+  /** A field revision as CEDAR stores it. */
+  public record FieldRecord(String id, String identifier, String version, String status, String previousVersion,
+                            JsonNode body) {
+    public boolean published() {
+      return PUBLISHED.equals(status);
+    }
+
+    public String boundId() {
+      return body.path("_valueConstraintRef").path("id").asText(null);
+    }
+
+    public String boundVersion() {
+      return body.path("_valueConstraintRef").path("version").asText(null);
+    }
+
+    public JsonNode effectiveRules() {
+      return body.get("_valueConstraints");
+    }
+  }
+
+  private final boolean live;
+  private final Map<String, ConstraintRecord> constraints = new TreeMap<>();
+  private final Map<String, FieldRecord> fields = new TreeMap<>();
+  private record FieldKey(String identifier, String version) {}
+  private final Map<FieldKey, List<FieldRecord>> byCde = new HashMap<>();
+  private final Map<String, List<ConstraintRecord>> byDomain = new HashMap<>();
+  private final Map<String, List<FieldRecord>> successors = new HashMap<>();
+  private final Set<String> missing = new TreeSet<>();
+  private final Map<String, Set<String>> categories = new TreeMap<>();
+  private final List<Finding> findings = new ArrayList<>();
+
+  public record Destination(String server, String constraints, String fields) {
+    public static Destination of(CedarClient client, String constraintFolderId, String fieldFolderId) {
+      return new Destination(client.endpoint(), constraintFolderId, fieldFolderId);
+    }
+  }
+
+  private Destination destination;
+
+  Destination destination() {
+    return destination;
+  }
+
+  private Inventory(boolean live) {
+    this.live = live;
+  }
+
+  public static Inventory offline() {
+    return new Inventory(false);
+  }
+
+  /** Builds an inventory from records already in memory. Intended for tests. */
+  public static Inventory of(Collection<ConstraintRecord> constraintRecords, Collection<FieldRecord> fieldRecords,
+                             Map<String, Set<String>> categoryMap) {
+    Inventory inventory = new Inventory(true);
+    constraintRecords.forEach(r -> inventory.constraints.put(r.id(), r));
+    fieldRecords.forEach(r -> inventory.fields.put(r.id(), r));
+    categoryMap.forEach((k, v) -> inventory.categories.put(k, new TreeSet<>(v)));
+    inventory.indexArtifacts();
+    return inventory;
+  }
+
+  public static Inventory load(CedarClient client, String constraintFolderId, String fieldFolderId, Ledger ledger)
+      throws CedarCallException {
+    Inventory inventory = new Inventory(true);
+    inventory.destination = Destination.of(client, constraintFolderId, fieldFolderId);
+    var constraintListing = new LinkedHashSet<>(client.listFolder(constraintFolderId, "value-constraint"));
+    Set<String> constraintIds = new LinkedHashSet<>(constraintListing);
+    ledger.domains().forEach(d -> {
+      if (d.constraintId() != null) {
+        constraintIds.add(d.constraintId());
+      }
+    });
+    for (String id : constraintIds) {
+      try {
+        var record = client.getValueConstraint(id).body();
+        if (record == null || !id.equals(record.path("@id").textValue())) {
+          throw new CedarCallException("GET", id, 200, "Missing or mismatched artifact identity");
+        }
+        inventory.addConstraint(record);
+      } catch (CedarCallException e) {
+        if (e.status() == 404 && !constraintListing.contains(id)) {
+          inventory.missing.add(id);
+        } else {
+          throw e;
+        }
+      }
+    }
+    var fieldListing = new LinkedHashSet<>(client.listFolder(fieldFolderId, "field"));
+    Set<String> fieldIds = new LinkedHashSet<>(fieldListing);
+    ledger.fields().forEach(f -> {
+      if (f.fieldId() != null) {
+        fieldIds.add(f.fieldId());
+      }
+      if (f.predecessorId() != null) {
+        fieldIds.add(f.predecessorId());
+      }
+    });
+    for (String id : fieldIds) {
+      try {
+        var record = client.getField(id).body();
+        if (record == null || !id.equals(record.path("@id").textValue())) {
+          throw new CedarCallException("GET", id, 200, "Missing or mismatched artifact identity");
+        }
+        inventory.addField(record);
+      } catch (CedarCallException e) {
+        if (e.status() == 404 && !fieldListing.contains(id)) {
+          inventory.missing.add(id);
+        } else {
+          throw e;
+        }
+      }
+    }
+    JsonNode tree = client.getCategoryTree();
+    if (tree != null) {
+      inventory.indexCategories(tree);
+    } else {
+      inventory.findings.add(Finding.warning("category-tree-unavailable", "inventory",
+          "The deployment returned no category tree. New fields will not be attached to categories."));
+    }
+    inventory.indexArtifacts();
+    return inventory;
+  }
+
+  void addConstraint(JsonNode body) {
+    String id = body.path("@id").asText(null);
+    if (id == null) {
+      return;
+    }
+    constraints.put(id, new ConstraintRecord(id, body.path("schema:name").asText(null),
+        body.path("pav:version").asText(null), body.path("bibo:status").asText(null),
+        text(body, "pav:previousVersion"), Canonical.ruleDigest(body.get("_valueConstraints")), body));
+  }
+
+  void addField(JsonNode body) {
+    String id = body.path("@id").asText(null);
+    if (id == null) {
+      return;
+    }
+    fields.put(id, new FieldRecord(id, text(body, "schema:identifier"), body.path("pav:version").asText(null),
+        body.path("bibo:status").asText(null), text(body, "pav:previousVersion"), body));
+  }
+
+  /**
+   * Indexes the category tree by caDSR category identifier. A caDSR classification can appear at more than one depth
+   * of the tree, so one identifier can resolve to several CEDAR categories, as in the legacy tool.
+   */
+  void indexCategories(JsonNode node) {
+    if (node.hasNonNull("@id") && node.hasNonNull("schema:identifier")) {
+      String uniqueId = node.get("schema:identifier").asText();
+      String[] parts = uniqueId.split("/");
+      String cadsrId = parts.length <= 4 ? uniqueId
+          : parts[0] + "/" + parts[1] + "/" + parts[2] + "/" + parts[parts.length - 1];
+      categories.computeIfAbsent(cadsrId, k -> new TreeSet<>()).add(node.get("@id").asText());
+    }
+    for (JsonNode child : node.path("children")) {
+      indexCategories(child);
+    }
+  }
+
+  public boolean live() {
+    return live;
+  }
+
+  public ConstraintRecord constraint(String id) {
+    return id == null ? null : constraints.get(id);
+  }
+
+  public FieldRecord field(String id) {
+    return id == null ? null : fields.get(id);
+  }
+
+  public boolean isMissing(String id) {
+    return missing.contains(id);
+  }
+
+  public Collection<FieldRecord> fields() {
+    return fields.values();
+  }
+
+  public List<Finding> findings() {
+    return List.copyOf(findings);
+  }
+
+  // Build once in sorted identity order. Scanning the entire catalog for each CDE is quadratic.
+  private void indexArtifacts() {
+    for (ConstraintRecord record : constraints.values()) {
+      String name = record.name();
+      if (name == null || !name.endsWith(")")) continue;
+      int start = name.lastIndexOf('(');
+      if (start >= 0) {
+        String suffix = name.substring(start + 1, name.length() - 1);
+        byDomain.computeIfAbsent(suffix, ignored -> new ArrayList<>()).add(record);
+      }
+    }
+    for (FieldRecord record : fields.values()) {
+      FieldKey key = new FieldKey(record.identifier(), record.version());
+      byCde.computeIfAbsent(key, ignored -> new ArrayList<>()).add(record);
+      if (record.previousVersion() != null) {
+        successors.computeIfAbsent(record.previousVersion(), ignored -> new ArrayList<>()).add(record);
+      }
+    }
+  }
+
+  public List<ConstraintRecord> constraintsNamedFor(DomainKey key) {
+    return List.copyOf(byDomain.getOrDefault(key.asString(), List.of()));
+  }
+
+  public List<FieldRecord> fieldsFor(String cdePublicId, String fieldVersion) {
+    return List.copyOf(byCde.getOrDefault(new FieldKey(cdePublicId, fieldVersion), List.of()));
+  }
+
+  /** Follow a single chain. A fork or cycle gives no safe revision to update. */
+  public FieldRecord head(FieldRecord start) {
+    FieldRecord current = start;
+    Set<String> seen = new LinkedHashSet<>();
+    while (seen.add(current.id())) {
+      List<FieldRecord> next = successors.get(current.id());
+      if (next == null) return current;
+      if (next.size() != 1) throw new IllegalArgumentException("Multiple field successors for " + current.id());
+      current = next.get(0);
+    }
+    throw new IllegalArgumentException("Cyclic field revisions for " + start.id());
+  }
+
+  /** The CEDAR categories a caDSR category identifier resolves to; empty when the tree does not contain it. */
+  public Set<String> categoriesFor(String cadsrCategoryId) {
+    return categories.getOrDefault(cadsrCategoryId, Set.of());
+  }
+
+  /**
+   * A digest of everything in the inventory that can change a plan. Two plans computed from the same sources,
+   * options, ledger and inventory digest are identical.
+   */
+  public String digest() {
+    if (!live) {
+      return "offline";
+    }
+    JsonNodeFactory f = JsonNodeFactory.instance;
+    ObjectNode root = f.objectNode();
+    ArrayNode c = root.putArray("constraints");
+    constraints.values().forEach(r -> c.addObject().put("id", r.id()).put("name", r.name())
+        .put("version", r.version()).put("status", r.status()).put("previousVersion", r.previousVersion())
+        .put("ruleDigest", r.ruleDigest()));
+    ArrayNode fl = root.putArray("fields");
+    fields.values().forEach(r -> {
+      ObjectNode n = fl.addObject().put("id", r.id()).put("identifier", r.identifier()).put("version", r.version())
+          .put("status", r.status()).put("previousVersion", r.previousVersion())
+          .put("boundId", r.boundId()).put("boundVersion", r.boundVersion());
+      n.set("rules", Canonical.sorted(r.effectiveRules()));
+      n.set("properties", Canonical.sorted(r.body().path("properties").isMissingNode() ? null
+          : f.textNode(String.join(",", fieldNames(r.body().path("properties"))))));
+    });
+    ArrayNode m = root.putArray("missing");
+    missing.forEach(m::add);
+    ObjectNode cat = root.putObject("categories");
+    categories.forEach((k, v) -> {
+      ArrayNode ids = cat.putArray(k);
+      v.forEach(ids::add);
+    });
+    return "sha256:" + Canonical.sha256(Canonical.text(root));
+  }
+
+  private static List<String> fieldNames(JsonNode node) {
+    List<String> names = new ArrayList<>();
+    node.fieldNames().forEachRemaining(names::add);
+    names.sort(String::compareTo);
+    return names;
+  }
+
+  private static String text(JsonNode node, String name) {
+    JsonNode value = node.get(name);
+    return value == null || value.isNull() ? null : value.asText();
+  }
+}
