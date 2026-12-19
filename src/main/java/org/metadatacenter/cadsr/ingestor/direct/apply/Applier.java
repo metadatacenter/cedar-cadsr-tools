@@ -33,12 +33,19 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Executes an {@link ImportPlan} against CEDAR. Definitions are written first, in key order so that a domain's
@@ -67,6 +74,9 @@ public final class Applier {
   private record Target(String id, String version) {
   }
 
+  private record Indexed<T>(int index, T item) {
+  }
+
   private final CedarClient client;
   private final Ledger ledger;
   private final String constraintFolderId;
@@ -74,22 +84,32 @@ public final class Applier {
   /** Where fields bound in place are snapshotted first, or null to take no snapshots. */
   private final @Nullable Path snapshotDirectory;
   private final int maxFailures;
+  private final int concurrency;
 
+  private final Object bookkeepingLock = new Object();
   private final List<Finding> findings = new ArrayList<>();
-  private final ArrayNode outcomes = F.arrayNode();
-  private final Map<DomainKey, Target> targets = new HashMap<>();
-  private int writes;
-  private int failures;
-  private boolean aborted;
+  private final Map<DomainKey, Target> targets = new ConcurrentHashMap<>();
+  private final AtomicInteger writes = new AtomicInteger();
+  private final AtomicInteger failures = new AtomicInteger();
+  private final AtomicBoolean aborted = new AtomicBoolean();
 
   public Applier(CedarClient client, Ledger ledger, String constraintFolderId, String fieldFolderId,
                  @Nullable Path snapshotDirectory, int maxFailures) {
+    this(client, ledger, constraintFolderId, fieldFolderId, snapshotDirectory, maxFailures, 1);
+  }
+
+  public Applier(CedarClient client, Ledger ledger, String constraintFolderId, String fieldFolderId,
+                 @Nullable Path snapshotDirectory, int maxFailures, int concurrency) {
+    if (concurrency < 1) {
+      throw new IllegalArgumentException("Concurrency must be at least 1: " + concurrency);
+    }
     this.client = Objects.requireNonNull(client);
     this.ledger = Objects.requireNonNull(ledger);
     this.constraintFolderId = Objects.requireNonNull(constraintFolderId);
     this.fieldFolderId = Objects.requireNonNull(fieldFolderId);
     this.snapshotDirectory = snapshotDirectory;
     this.maxFailures = maxFailures;
+    this.concurrency = concurrency;
   }
 
   /** The outcome of an apply run. */
@@ -104,42 +124,137 @@ public final class Applier {
     if (!plan.liveInventory) {
       throw new IllegalArgumentException("A plan computed without a CEDAR inventory cannot be applied");
     }
-    for (DomainPlan domain : plan.domains) {
-      if (aborted) {
-        break;
+    ObjectNode[] domainOutcomes = new ObjectNode[plan.domains.size()];
+    ObjectNode[] fieldOutcomes = new ObjectNode[plan.fields.size()];
+
+    if (concurrency <= 1) {
+      for (int i = 0; i < plan.domains.size(); i++) {
+        if (aborted.get()) {
+          break;
+        }
+        domainOutcomes[i] = applyDomain(plan.domains.get(i));
       }
-      applyDomain(domain);
-    }
-    for (FieldPlan field : plan.fields) {
-      if (aborted) {
-        break;
+      for (int i = 0; i < plan.fields.size(); i++) {
+        if (aborted.get()) {
+          break;
+        }
+        fieldOutcomes[i] = applyField(plan, plan.fields.get(i));
       }
-      applyField(plan, field);
+    } else {
+      Map<String, List<Indexed<DomainPlan>>> domainGroups = new LinkedHashMap<>();
+      for (int i = 0; i < plan.domains.size(); i++) {
+        DomainPlan domain = plan.domains.get(i);
+        domainGroups.computeIfAbsent(domain.key.publicId(), ignored -> new ArrayList<>())
+            .add(new Indexed<>(i, domain));
+      }
+      runGroups(domainGroups.values(), group -> {
+        for (Indexed<DomainPlan> entry : group) {
+          if (aborted.get()) {
+            return;
+          }
+          domainOutcomes[entry.index()] = applyDomain(entry.item());
+        }
+      });
+
+      if (!aborted.get()) {
+        Map<String, List<Indexed<FieldPlan>>> fieldGroups = new LinkedHashMap<>();
+        for (int i = 0; i < plan.fields.size(); i++) {
+          FieldPlan field = plan.fields.get(i);
+          fieldGroups.computeIfAbsent(field.cdePublicId, ignored -> new ArrayList<>())
+              .add(new Indexed<>(i, field));
+        }
+        runGroups(fieldGroups.values(), group -> {
+          for (Indexed<FieldPlan> entry : group) {
+            if (aborted.get()) {
+              return;
+            }
+            fieldOutcomes[entry.index()] = applyField(plan, entry.item());
+          }
+        });
+      }
     }
+
     try {
       ledger.checkpoint();
     } catch (IOException e) {
       throw new UncheckedIOException("Could not checkpoint the import. Keep the ledger and its pending file.", e);
     }
+    ArrayNode outcomes = F.arrayNode();
+    for (ObjectNode node : domainOutcomes) {
+      if (node != null) {
+        outcomes.add(node);
+      }
+    }
+    for (ObjectNode node : fieldOutcomes) {
+      if (node != null) {
+        outcomes.add(node);
+      }
+    }
+    List<Finding> finalFindings;
+    synchronized (bookkeepingLock) {
+      finalFindings = List.copyOf(findings);
+    }
     ObjectNode report = F.objectNode();
     report.put("format", "cadsr-direct-apply/1");
     report.put("planDigest", plan.digest());
-    report.put("writes", writes);
-    report.put("failures", failures);
-    report.put("aborted", aborted);
+    report.put("writes", writes.get());
+    report.put("failures", failures.get());
+    report.put("aborted", aborted.get());
     report.set("outcomes", outcomes);
     ArrayNode findingArray = report.putArray("findings");
-    findings.forEach(f -> findingArray.add(f.toJson()));
-    return new Result(writes, failures, aborted, List.copyOf(findings), report);
+    finalFindings.forEach(f -> findingArray.add(f.toJson()));
+    return new Result(writes.get(), failures.get(), aborted.get(), finalFindings, report);
+  }
+
+  private <T> void runGroups(java.util.Collection<List<Indexed<T>>> groups,
+                             java.util.function.Consumer<List<Indexed<T>>> runner) {
+    if (groups.isEmpty()) {
+      return;
+    }
+    int workers = Math.min(concurrency, groups.size());
+    ExecutorService pool = Executors.newFixedThreadPool(workers, runnable -> {
+      Thread t = new Thread(runnable, "cadsr-apply");
+      t.setDaemon(true);
+      return t;
+    });
+    try {
+      List<Future<?>> futures = new ArrayList<>(groups.size());
+      for (List<Indexed<T>> group : groups) {
+        futures.add(pool.submit(() -> runner.accept(group)));
+      }
+      for (Future<?> future : futures) {
+        try {
+          future.get();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          aborted.set(true);
+          futures.forEach(f -> f.cancel(true));
+          throw new IllegalStateException("Interrupted while applying import plan", e);
+        } catch (ExecutionException e) {
+          aborted.set(true);
+          futures.forEach(f -> f.cancel(true));
+          Throwable cause = e.getCause();
+          if (cause instanceof RuntimeException runtime) {
+            throw runtime;
+          }
+          if (cause instanceof Error error) {
+            throw error;
+          }
+          throw new RuntimeException(cause);
+        }
+      }
+    } finally {
+      pool.shutdownNow();
+    }
   }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Definitions
 
-  private void applyDomain(DomainPlan domain) {
+  private ObjectNode applyDomain(DomainPlan domain) {
     String subject = domain.key.subject();
     try {
-      switch (domain.action) {
+      return switch (domain.action) {
         case REUSE -> {
           String targetId = Objects.requireNonNull(domain.targetId, "A reused domain names its revision");
           String targetVersion = Objects.requireNonNull(domain.targetVersion, "A reused domain names its version");
@@ -150,24 +265,24 @@ public final class Applier {
                 "code-history-recovered");
           }
           targets.put(domain.key, new Target(targetId, targetVersion));
-          outcome(subject, "REUSE", "unchanged", targetId, targetVersion, null);
+          yield outcome(subject, "REUSE", "unchanged", targetId, targetVersion, null);
         }
         case CREATE -> create(domain);
         case REVISE -> revise(domain);
         case PUBLISH_DRAFT -> publishDraft(domain,
-            Objects.requireNonNull(domain.draftId, "A draft to publish is named"), domain.predecessorId);
+            Objects.requireNonNull(domain.draftId, "A draft to publish is named"), domain.predecessorId, null);
         case NONE -> outcome(subject, "NONE", "skipped", null, null, domain.reasonCode);
-        default -> throw new IllegalStateException("Unknown action " + domain.action);
-      }
+      };
     } catch (CedarCallException | VerificationException e) {
       // Both exceptions are always constructed with a message.
-      fail(subject, domain.action.name(), "domain-write-failed", Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
+      return fail(subject, domain.action.name(), "domain-write-failed",
+          Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
     } catch (IOException e) {
       throw new UncheckedIOException("The ledger could not be saved; stop and inspect it before retrying", e);
     }
   }
 
-  private void create(DomainPlan domain) throws CedarCallException, IOException, VerificationException {
+  private ObjectNode create(DomainPlan domain) throws CedarCallException, IOException, VerificationException {
     DomainMapping mapping = domain.mapping;
     ObjectNode yaml = F.objectNode();
     yaml.put("type", "value-constraint");
@@ -175,16 +290,16 @@ public final class Applier {
     yaml.put("description", mapping.description());
     yaml.setAll(mapping.mappedRules().deepCopy());
     Versioned draft = client.createValueConstraint(constraintFolderId, YamlEmitter.write(yaml));
-    writes++;
+    writes.incrementAndGet();
     String id = draft.id();
     if (id == null) {
       throw new VerificationException("The create response carried no identity.");
     }
     ledger.putDomain(entry(domain, id, "draft", null), "constraint-draft-created");
-    publishDraft(domain, id, null);
+    return publishDraft(domain, id, null, draft);
   }
 
-  private void revise(DomainPlan domain) throws CedarCallException, IOException, VerificationException {
+  private ObjectNode revise(DomainPlan domain) throws CedarCallException, IOException, VerificationException {
     String predecessor = domain.predecessorId;
     if (predecessor == null && domain.predecessorKey != null) {
       Target planned = targets.get(domain.predecessorKey);
@@ -195,17 +310,20 @@ public final class Applier {
           + " was not published in this run.");
     }
     String draftId = client.createDraftSuccessor(predecessor, newVersion(domain), constraintFolderId);
-    writes++;
+    writes.incrementAndGet();
     ledger.putDomain(entry(domain, draftId, "draft", predecessor), "constraint-successor-created");
-    publishDraft(domain, draftId, predecessor);
+    return publishDraft(domain, draftId, predecessor, null);
   }
 
-  private void publishDraft(DomainPlan domain, String draftId, @Nullable String predecessor)
+  private ObjectNode publishDraft(DomainPlan domain, String draftId, @Nullable String predecessor,
+                                  @Nullable Versioned prefetched)
       throws CedarCallException, IOException, VerificationException {
     DomainMapping mapping = domain.mapping;
     String digest = mapping.mappedDigest();
     String newVersion = newVersion(domain);
-    Versioned draft = client.getValueConstraint(draftId);
+    Versioned draft = prefetched != null && prefetched.etag() != null && prefetched.body() != null
+        && !prefetched.body().path("_valueConstraints").isMissingNode()
+        ? prefetched : client.getValueConstraint(draftId);
     String status = draft.body().path("bibo:status").asText();
     if (Inventory.PUBLISHED.equals(status)) {
       throw new VerificationException("Revision " + draftId + " is already published; it cannot be rewritten.");
@@ -217,7 +335,7 @@ public final class Applier {
       body.put("schema:description", mapping.description());
       body.set("_valueConstraints", mapping.mappedRules().deepCopy());
       draft = client.replaceValueConstraint(draftId, body, draft.etag());
-      writes++;
+      writes.incrementAndGet();
       if (draft.etag() == null || draft.body().path("_valueConstraints").isMissingNode()) {
         draft = client.getValueConstraint(draftId);
       }
@@ -228,7 +346,7 @@ public final class Applier {
           + digest + ". It is left unpublished.");
     }
     Versioned published = client.publishValueConstraint(draftId, newVersion, draft.etag());
-    writes++;
+    writes.incrementAndGet();
     JsonNode body = published.body();
     if (!Inventory.PUBLISHED.equals(body.path("bibo:status").asText())
         || !newVersion.equals(body.path("pav:version").asText())
@@ -239,7 +357,7 @@ public final class Applier {
     ledger.putDomain(new DomainEntry(domain.key.publicId(), domain.key.version(), digest, draftId,
         newVersion, "published", predecessor, domain.mapping.collisionDigest()), "constraint-published");
     targets.put(domain.key, new Target(draftId, newVersion));
-    outcome(domain.key.subject(), domain.action.name(), "published", draftId, newVersion, null);
+    return outcome(domain.key.subject(), domain.action.name(), "published", draftId, newVersion, null);
   }
 
   private static DomainEntry entry(DomainPlan domain, String id, String status, @Nullable String predecessor) {
@@ -256,12 +374,11 @@ public final class Applier {
   // ---------------------------------------------------------------------------------------------------------------
   // Fields
 
-  private void applyField(ImportPlan plan, FieldPlan field) {
+  private ObjectNode applyField(ImportPlan plan, FieldPlan field) {
     String subject = "cde:" + field.cdeKey();
     if (!field.writes()) {
-      outcome(subject, field.action.name(), field.action == ImportPlan.FieldAction.ALREADY_BOUND ? "unchanged"
+      return outcome(subject, field.action.name(), field.action == ImportPlan.FieldAction.ALREADY_BOUND ? "unchanged"
           : "skipped", field.existingId, field.existingVersion, field.reasonCode);
-      return;
     }
     DomainKey domainKey = field.domainKey;
     Target target = domainKey == null ? null : targets.get(domainKey);
@@ -269,47 +386,47 @@ public final class Applier {
     if (target == null || domain == null) {
       String detail = "Value domain " + field.domainKey + " was not published in this run. "
           + (field.existingId == null ? "No field was created." : "Field " + field.existingId + " is retained.");
-      findings.add(Finding.error("domain-not-available", subject, detail));
-      outcome(subject, field.action.name(), "skipped", field.existingId, field.existingVersion,
+      addFinding(Finding.error("domain-not-available", subject, detail));
+      return outcome(subject, field.action.name(), "skipped", field.existingId, field.existingVersion,
           "domain-not-available");
-      return;
     }
     DomainMapping mapping = domain.mapping;
     try {
-      switch (field.action) {
+      return switch (field.action) {
         case CREATE_BOUND -> createBound(field, target, mapping);
         case UPDATE_DRAFT -> {
           String existingId = existingId(field);
-          bindDraft(field, existingId, target, mapping, existingId, field.existingVersion, true);
+          yield bindDraft(field, existingId, target, mapping, existingId, field.existingVersion, true);
         }
         case SUCCESSOR_AND_BIND -> {
           String existingId = existingId(field);
           String draftId = client.createDraftSuccessor(existingId,
               Objects.requireNonNull(field.publishVersion, "A successor field has a version to publish"),
               fieldFolderId);
-          writes++;
+          writes.incrementAndGet();
           ledger.putField(fieldEntry(field, draftId, field.publishVersion, "created", target, existingId,
               field.existingVersion, null), "field-successor-created");
-          bindDraft(field, draftId, target, mapping, existingId, field.existingVersion, false);
+          yield bindDraft(field, draftId, target, mapping, existingId, field.existingVersion, false);
         }
         case PUBLISH_BOUND_DRAFT -> {
           // Resumes a field whose creation was interrupted: complete its metadata if needed, then publish.
           String existingId = existingId(field);
           Versioned draft = completeMetadata(field, existingId, client.getField(existingId));
-          publishAndVerify(field, existingId, draft.etag(), target, mapping, null, null, null);
+          ObjectNode result = publishAndVerify(field, existingId, draft.etag(), target, mapping, null, null, null);
           attachCategories(field, existingId);
+          yield result;
         }
         default -> throw new IllegalStateException("Unexpected field action " + field.action);
-      }
+      };
     } catch (CedarCallException | VerificationException e) {
-      fail(subject, field.action.name(), "field-write-failed", e.getMessage()
+      return fail(subject, field.action.name(), "field-write-failed", e.getMessage()
           + (field.existingId == null ? "" : " Field " + field.existingId + " is retained."));
     } catch (IOException e) {
       throw new UncheckedIOException("The ledger could not be saved; stop and inspect it before retrying", e);
     }
   }
 
-  private void createBound(FieldPlan field, Target target, DomainMapping mapping)
+  private ObjectNode createBound(FieldPlan field, Target target, DomainMapping mapping)
       throws CedarCallException, IOException, VerificationException {
     ObjectNode yaml = F.objectNode();
     yaml.put("type", field.fieldType);
@@ -331,7 +448,7 @@ public final class Applier {
     constraint.put("id", target.id());
     constraint.put("version", target.version());
     Versioned created = client.createField(fieldFolderId, YamlEmitter.write(yaml));
-    writes++;
+    writes.incrementAndGet();
     String id = created.id();
     if (id == null) {
       throw new VerificationException("The field create response carried no identity.");
@@ -342,8 +459,9 @@ public final class Applier {
       created = client.getField(id);
     }
     Versioned completed = completeMetadata(field, id, created);
-    publishAndVerify(field, id, completed.etag(), target, mapping, null, null, null);
+    ObjectNode result = publishAndVerify(field, id, completed.etag(), target, mapping, null, null, null);
     attachCategories(field, id);
+    return result;
   }
 
   /**
@@ -384,7 +502,7 @@ public final class Applier {
       return current;
     }
     Versioned completed = client.replaceField(id, body, current.etag());
-    writes++;
+    writes.incrementAndGet();
     return completed.etag() == null ? client.getField(id) : completed;
   }
 
@@ -394,15 +512,15 @@ public final class Applier {
     }
     try {
       client.attachCategories(id, field.cedarCategoryIds);
-      writes++;
+      writes.incrementAndGet();
     } catch (CedarCallException e) {
-      findings.add(Finding.warning("category-attach-failed", "cde:" + field.cdeKey(),
+      addFinding(Finding.warning("category-attach-failed", "cde:" + field.cdeKey(),
           "Field " + id + " is bound and published, but its categories were not attached: " + e.getMessage()));
     }
   }
 
-  private void bindDraft(FieldPlan field, String draftId, Target target, DomainMapping mapping,
-                         String predecessorId, @Nullable String predecessorVersion, boolean inPlace)
+  private ObjectNode bindDraft(FieldPlan field, String draftId, Target target, DomainMapping mapping,
+                               String predecessorId, @Nullable String predecessorVersion, boolean inPlace)
       throws CedarCallException, IOException, VerificationException {
     Versioned draft = client.getField(draftId);
     if (Inventory.PUBLISHED.equals(draft.body().path("bibo:status").asText())) {
@@ -411,24 +529,24 @@ public final class Applier {
     String snapshot = inPlace ? snapshot(field, draft.body()) : null;
     ObjectNode body = bind(draft.body(), target.id(), target.version());
     Versioned bound = client.replaceField(draftId, body, draft.etag());
-    writes++;
+    writes.incrementAndGet();
     if (bound.etag() == null) {
       bound = client.getField(draftId);
     }
     ledger.putField(fieldEntry(field, draftId, bound.body().path("pav:version").asText(null), "bound", target,
         inPlace ? null : predecessorId, inPlace ? null : predecessorVersion, snapshot), "field-bound");
-    publishAndVerify(field, draftId, bound.etag(), target, mapping, inPlace ? null : predecessorId,
+    return publishAndVerify(field, draftId, bound.etag(), target, mapping, inPlace ? null : predecessorId,
         inPlace ? null : predecessorVersion, snapshot);
   }
 
-  private void publishAndVerify(FieldPlan field, String id, @Nullable String etag, Target target,
-                                DomainMapping mapping, @Nullable String predecessorId,
-                                @Nullable String predecessorVersion, @Nullable String snapshot)
+  private ObjectNode publishAndVerify(FieldPlan field, String id, @Nullable String etag, Target target,
+                                      DomainMapping mapping, @Nullable String predecessorId,
+                                      @Nullable String predecessorVersion, @Nullable String snapshot)
       throws CedarCallException, IOException, VerificationException {
     Versioned stored;
     if (field.publishVersion != null) {
       stored = client.publishField(id, field.publishVersion, etag);
-      writes++;
+      writes.incrementAndGet();
     } else {
       stored = client.getField(id);
     }
@@ -450,7 +568,7 @@ public final class Applier {
     if (!problems.isEmpty()) {
       throw new VerificationException("Field " + id + " failed verification: " + problems);
     }
-    outcome("cde:" + field.cdeKey(), field.action.name(), "bound", id, version, null);
+    return outcome("cde:" + field.cdeKey(), field.action.name(), "bound", id, version, null);
   }
 
   /**
@@ -533,27 +651,35 @@ public final class Applier {
   // ---------------------------------------------------------------------------------------------------------------
   // Bookkeeping
 
-  private void outcome(String subject, String action, String result, @Nullable String id, @Nullable String version,
-                       @Nullable String detail) {
-    ObjectNode n = outcomes.addObject();
+  private void addFinding(Finding finding) {
+    synchronized (bookkeepingLock) {
+      findings.add(finding);
+    }
+  }
+
+  private ObjectNode outcome(String subject, String action, String result, @Nullable String id,
+                             @Nullable String version, @Nullable String detail) {
+    ObjectNode n = F.objectNode();
     n.put("action", action);
     n.put("detail", detail);
     n.put("id", id);
     n.put("outcome", result);
     n.put("subject", subject);
     n.put("version", version);
+    return n;
   }
 
-  private void fail(String subject, String action, String code, String detail) {
-    failures++;
+  private ObjectNode fail(String subject, String action, String code, String detail) {
     logger.error("{} {} failed: {}", subject, action, detail);
-    findings.add(Finding.error(code, subject, detail));
-    outcome(subject, action, "failed", null, null, detail);
-    if (failures >= maxFailures) {
-      aborted = true;
-      findings.add(Finding.error("failure-budget-spent", "run", failures + " failures reached the limit of "
-          + maxFailures + ". The run stopped; rerun the dry run to see the remaining work."));
+    synchronized (bookkeepingLock) {
+      int count = failures.incrementAndGet();
+      findings.add(Finding.error(code, subject, detail));
+      if (count >= maxFailures && aborted.compareAndSet(false, true)) {
+        findings.add(Finding.error("failure-budget-spent", "run", count + " failures reached the limit of "
+            + maxFailures + ". The run stopped; rerun the dry run to see the remaining work."));
+      }
     }
+    return outcome(subject, action, "failed", null, null, detail);
   }
 
   /** A write succeeded but its stored result does not match the plan. */

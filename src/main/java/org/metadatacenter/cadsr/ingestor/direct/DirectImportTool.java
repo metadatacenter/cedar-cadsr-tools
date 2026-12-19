@@ -18,6 +18,7 @@ import org.metadatacenter.cadsr.ingestor.direct.mapping.ImportOptions;
 import org.metadatacenter.cadsr.ingestor.direct.model.Finding;
 import org.metadatacenter.cadsr.ingestor.direct.plan.ImportPlan;
 import org.metadatacenter.cadsr.ingestor.direct.plan.Inventory;
+import org.metadatacenter.cadsr.ingestor.direct.plan.InventoryCache;
 import org.metadatacenter.cadsr.ingestor.direct.plan.Planner;
 import org.metadatacenter.cadsr.ingestor.direct.source.CadsrXmlReader;
 import org.metadatacenter.cadsr.ingestor.direct.state.Ledger;
@@ -114,6 +115,10 @@ public final class DirectImportTool {
         .desc("Rebind existing fields even when the new rules accept more answers.").build());
     options.addOption(Option.builder().longOpt("max-failures").hasArg().argName("n")
         .desc("Stop an apply run after this many failed items. Default: 25.").build());
+    options.addOption(Option.builder().longOpt("concurrency").hasArg().argName("n")
+        .desc("Parallel worker threads for inventory reads and independent writes. Default: 8.").build());
+    options.addOption(Option.builder().longOpt("no-inventory-cache")
+        .desc("Bypass the local published-artifact inventory cache and fetch every artifact live.").build());
     options.addOption(Option.builder().longOpt("timeout-seconds").hasArg().argName("s")
         .desc("Timeout of each CEDAR request. Default: 60.").build());
     options.addOption(Option.builder().longOpt("help").desc("Print this help.").build());
@@ -198,9 +203,17 @@ public final class DirectImportTool {
         return USAGE;
       }
       Duration timeout = Duration.ofSeconds(Long.parseLong(line.getOptionValue("timeout-seconds", "60")));
+      int concurrency = Integer.parseInt(line.getOptionValue("concurrency", "8"));
+      if (concurrency < 1) {
+        throw new IllegalArgumentException("--concurrency must be at least 1");
+      }
       CedarClient client = factory.create(url, apiKey, timeout);
+      InventoryCache cache = line.hasOption("no-inventory-cache")
+          ? InventoryCache.disabled()
+          : InventoryCache.open(workDir.resolve("inventory-cache.jsonl"), client.endpoint());
 
-      Inventory inventory = Inventory.load(client, constraintFolder, fieldFolder, ledger);
+      Inventory inventory = Inventory.load(client, constraintFolder, fieldFolder, ledger, concurrency, cache);
+      cache.save();
       ImportPlan plan = planner.plan(read, inventory, ledger);
 
       if (mode.equals("dry-run")) {
@@ -231,13 +244,14 @@ public final class DirectImportTool {
       }
       int maxFailures = Integer.parseInt(line.getOptionValue("max-failures", "25"));
       Applier applier = new Applier(client, ledger, constraintFolder, fieldFolder, workDir.resolve("snapshots"),
-          maxFailures);
+          maxFailures, concurrency);
       Applier.Result result = applier.apply(plan);
       write(workDir.resolve("apply-" + plan.digest().substring("sha256:".length(), 23) + ".json"), result.report());
       out.println("Applied plan " + plan.digest() + ": " + result.writes() + " writes, " + result.failures()
           + " failures" + (result.aborted() ? ", aborted" : "") + ".");
 
-      Inventory after = Inventory.load(client, constraintFolder, fieldFolder, ledger);
+      Inventory after = Inventory.load(client, constraintFolder, fieldFolder, ledger, concurrency, cache);
+      cache.save();
       ImportPlan check = planner.plan(read, after, ledger);
       int status = reconcile(workDir, check, after, ledger, out);
       return result.failures() > 0 ? APPLY_FAILURES : status;

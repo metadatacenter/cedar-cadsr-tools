@@ -18,6 +18,10 @@ public interface CedarClient {
     }
   }
 
+  /** Summary metadata for one folder entry returned by a paginated folder extract. */
+  record FolderItem(String id, @Nullable String status, @Nullable String version, @Nullable String lastUpdatedOn) {
+  }
+
   /** Stable resource server address for the plan, without authentication information. */
   default String endpoint() {
     return "in-memory";
@@ -27,6 +31,13 @@ public interface CedarClient {
 
   /** The identities of the artifacts of one resource type directly inside a folder, in server order. */
   List<String> listFolder(String folderId, String resourceType) throws CedarCallException;
+
+  /** Folder entries with status/version/timestamp metadata when available, in server order. */
+  default List<FolderItem> listFolderItems(String folderId, String resourceType) throws CedarCallException {
+    return listFolder(folderId, resourceType).stream()
+        .map(id -> new FolderItem(id, null, null, null))
+        .toList();
+  }
 
   Versioned getValueConstraint(String id) throws CedarCallException;
 

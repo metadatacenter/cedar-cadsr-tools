@@ -143,7 +143,7 @@ public final class Ledger {
   }
 
   /** Historical bindings must not be reassigned just because the new export no longer repeats a code. */
-  public boolean hasCodeHistory(@Nullable String constraintId) {
+  public synchronized boolean hasCodeHistory(@Nullable String constraintId) {
     return constraintId != null && codeHistory.contains(constraintId);
   }
 
@@ -203,12 +203,12 @@ public final class Ledger {
     }
   }
 
-  public Optional<DomainEntry> domain(DomainKey key) {
+  public synchronized Optional<DomainEntry> domain(DomainKey key) {
     return Optional.ofNullable(domains.get(key.asString()));
   }
 
   /** The published revisions of every version of one domain, newest CEDAR version last. */
-  public List<DomainEntry> series(String domainPublicId) {
+  public synchronized List<DomainEntry> series(String domainPublicId) {
     List<DomainEntry> series = new ArrayList<>();
     for (DomainEntry entry : byPublicId.getOrDefault(domainPublicId, Map.of()).values()) {
       if (entry.publicId().equals(domainPublicId) && entry.published() && entry.cedarVersion() != null) {
@@ -219,30 +219,30 @@ public final class Ledger {
     return series;
   }
 
-  public Optional<FieldEntry> field(String cdePublicId, String cdeVersion) {
+  public synchronized Optional<FieldEntry> field(String cdePublicId, String cdeVersion) {
     return Optional.ofNullable(fields.get(cdePublicId + "v" + cdeVersion));
   }
 
-  public List<DomainEntry> domains() {
+  public synchronized List<DomainEntry> domains() {
     return List.copyOf(domains.values());
   }
 
-  public List<FieldEntry> fields() {
+  public synchronized List<FieldEntry> fields() {
     return List.copyOf(fields.values());
   }
 
-  public List<ObjectNode> events() {
+  public synchronized List<ObjectNode> events() {
     return List.copyOf(events);
   }
 
-  public void putDomain(DomainEntry entry, String operation) throws IOException {
+  public synchronized void putDomain(DomainEntry entry, String operation) throws IOException {
     ObjectNode change = event(operation, entry.key().subject(), entry.constraintId(), entry.cedarVersion());
     append(new Change(change, entry, null));
     index(entry);
     events.add(change);
   }
 
-  public void putField(FieldEntry entry, String operation) throws IOException {
+  public synchronized void putField(FieldEntry entry, String operation) throws IOException {
     ObjectNode change = event(operation, "cde:" + entry.cdeKey(), entry.fieldId(), entry.fieldVersion());
     append(new Change(change, null, entry));
     fields.put(entry.cdeKey(), entry);
@@ -260,7 +260,7 @@ public final class Ledger {
     return event;
   }
 
-  public ObjectNode toJson() {
+  public synchronized ObjectNode toJson() {
     ObjectNode root = F.objectNode();
     root.put("format", FORMAT);
     ObjectNode d = root.putObject("domains");
@@ -303,7 +303,7 @@ public final class Ledger {
   }
 
   /** Writes the ledger through a temporary file and an atomic rename, so a crash never leaves a partial file. */
-  public void save() throws IOException {
+  public synchronized void save() throws IOException {
     if (path == null) {
       return;
     }
@@ -322,7 +322,7 @@ public final class Ledger {
     Files.deleteIfExists(journal());
   }
 
-  public void checkpoint() throws IOException {
+  public synchronized void checkpoint() throws IOException {
     if (path != null && Files.exists(journal())) save();
   }
 

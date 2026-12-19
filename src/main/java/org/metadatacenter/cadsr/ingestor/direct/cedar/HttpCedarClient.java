@@ -31,7 +31,7 @@ public final class HttpCedarClient implements CedarClient {
 
   public static final String JSON = "application/json";
   public static final String YAML = "application/yaml";
-  private static final int PAGE = 100;
+  private static final int PAGE = 500;
   private static final int BODY_EXCERPT = 600;
 
   private final OutboundGuard guard;
@@ -65,14 +65,21 @@ public final class HttpCedarClient implements CedarClient {
 
   @Override
   public List<String> listFolder(String folderId, String resourceType) throws CedarCallException {
+    return listFolderItems(folderId, resourceType).stream().map(FolderItem::id).toList();
+  }
+
+  @Override
+  public List<FolderItem> listFolderItems(String folderId, String resourceType) throws CedarCallException {
     // A partial inventory would make existing artifacts look absent and risk duplicate writes.
-    var ids = new LinkedHashSet<String>();
+    var seen = new LinkedHashSet<String>();
+    var items = new java.util.ArrayList<FolderItem>();
     int expected = -1;
     String folderPath = encode(CedarResourceAddress.pathId(folderSelector(folderId)));
     int offset = 0;
     while (true) {
       String route = "/folders/" + folderPath + "/contents-extract?resource_types=" + resourceType
-          + "&field_names=schema:identifier,pav:version&offset=" + offset + "&limit=" + PAGE;
+          + "&field_names=schema:identifier,pav:version,bibo:status,pav:lastUpdatedOn&offset=" + offset
+          + "&limit=" + PAGE;
       JsonNode page = send("GET", route, null, null, null, true).body();
       JsonNode resources = page == null ? null : page.path("resources");
       if (resources == null || !resources.isArray() || !page.path("totalCount").isIntegralNumber()
@@ -88,15 +95,22 @@ public final class HttpCedarClient implements CedarClient {
       expected = total;
       for (JsonNode resource : resources) {
         String id = resource.path("@id").textValue();
-        if (id == null || id.isBlank() || !ids.add(id)) {
+        if (id == null || id.isBlank() || !seen.add(id)) {
           throw new CedarCallException("GET", route, 200, "Missing or repeated artifact identity");
         }
+        items.add(new FolderItem(id, text(resource, "bibo:status"), text(resource, "pav:version"),
+            text(resource, "pav:lastUpdatedOn")));
       }
       offset += resources.size();
       if (offset == total) {
-        return List.copyOf(ids);
+        return List.copyOf(items);
       }
     }
+  }
+
+  private static @Nullable String text(JsonNode node, String field) {
+    JsonNode v = node.get(field);
+    return v == null || v.isNull() ? null : v.asText(null);
   }
 
   @Override

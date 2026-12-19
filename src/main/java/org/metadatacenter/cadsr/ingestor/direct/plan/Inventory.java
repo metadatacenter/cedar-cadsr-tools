@@ -15,12 +15,17 @@ import org.metadatacenter.cadsr.ingestor.direct.state.Ledger;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * A read-only snapshot of the CEDAR state the plan depends on: the value constraints in the constraint folder, the
@@ -104,33 +109,37 @@ public final class Inventory {
 
   public static Inventory load(CedarClient client, String constraintFolderId, String fieldFolderId, Ledger ledger)
       throws CedarCallException {
+    return load(client, constraintFolderId, fieldFolderId, ledger, 1, InventoryCache.disabled());
+  }
+
+  public static Inventory load(CedarClient client, String constraintFolderId, String fieldFolderId, Ledger ledger,
+                               int concurrency, InventoryCache cache) throws CedarCallException {
+    if (concurrency < 1) {
+      throw new IllegalArgumentException("Concurrency must be at least 1: " + concurrency);
+    }
     Inventory inventory = new Inventory(true);
     inventory.destination = Destination.of(client, constraintFolderId, fieldFolderId);
-    var constraintListing = new LinkedHashSet<>(client.listFolder(constraintFolderId, "value-constraint"));
-    Set<String> constraintIds = new LinkedHashSet<>(constraintListing);
+
+    var constraintItems = indexListing(client.listFolderItems(constraintFolderId, "value-constraint"));
+    Set<String> constraintIds = new LinkedHashSet<>(constraintItems.keySet());
     ledger.domains().forEach(d -> {
       String constraintId = d.constraintId();
       if (constraintId != null) {
         constraintIds.add(constraintId);
       }
     });
+    List<String> constraintsToFetch = new ArrayList<>();
     for (String id : constraintIds) {
-      try {
-        var record = client.getValueConstraint(id).body();
-        if (record == null || !id.equals(record.path("@id").textValue())) {
-          throw new CedarCallException("GET", id, 200, "Missing or mismatched artifact identity");
-        }
-        inventory.addConstraint(record);
-      } catch (CedarCallException e) {
-        if (e.status() == 404 && !constraintListing.contains(id)) {
-          inventory.missing.add(id);
-        } else {
-          throw e;
-        }
+      JsonNode cached = cache.getPublished(InventoryCache.KIND_CONSTRAINT, constraintItems.get(id));
+      if (cached != null) {
+        inventory.addConstraint(cached);
+      } else {
+        constraintsToFetch.add(id);
       }
     }
-    var fieldListing = new LinkedHashSet<>(client.listFolder(fieldFolderId, "field"));
-    Set<String> fieldIds = new LinkedHashSet<>(fieldListing);
+
+    var fieldItems = indexListing(client.listFolderItems(fieldFolderId, "field"));
+    Set<String> fieldIds = new LinkedHashSet<>(fieldItems.keySet());
     ledger.fields().forEach(f -> {
       String fieldId = f.fieldId();
       if (fieldId != null) {
@@ -141,21 +150,58 @@ public final class Inventory {
         fieldIds.add(predecessorId);
       }
     });
+    List<String> fieldsToFetch = new ArrayList<>();
     for (String id : fieldIds) {
+      JsonNode cached = cache.getPublished(InventoryCache.KIND_FIELD, fieldItems.get(id));
+      if (cached != null) {
+        inventory.addField(cached);
+      } else {
+        fieldsToFetch.add(id);
+      }
+    }
+
+    fetchBatch(constraintsToFetch, concurrency, id -> {
+      try {
+        var record = client.getValueConstraint(id).body();
+        if (record == null || !id.equals(record.path("@id").textValue())) {
+          throw new CedarCallException("GET", id, 200, "Missing or mismatched artifact identity");
+        }
+        cache.putIfPublished(InventoryCache.KIND_CONSTRAINT, record);
+        synchronized (inventory) {
+          inventory.addConstraint(record);
+        }
+      } catch (CedarCallException e) {
+        if (e.status() == 404 && !constraintItems.containsKey(id)) {
+          synchronized (inventory) {
+            inventory.missing.add(id);
+          }
+        } else {
+          throw e;
+        }
+      }
+    });
+
+    fetchBatch(fieldsToFetch, concurrency, id -> {
       try {
         var record = client.getField(id).body();
         if (record == null || !id.equals(record.path("@id").textValue())) {
           throw new CedarCallException("GET", id, 200, "Missing or mismatched artifact identity");
         }
-        inventory.addField(record);
+        cache.putIfPublished(InventoryCache.KIND_FIELD, record);
+        synchronized (inventory) {
+          inventory.addField(record);
+        }
       } catch (CedarCallException e) {
-        if (e.status() == 404 && !fieldListing.contains(id)) {
-          inventory.missing.add(id);
+        if (e.status() == 404 && !fieldItems.containsKey(id)) {
+          synchronized (inventory) {
+            inventory.missing.add(id);
+          }
         } else {
           throw e;
         }
       }
-    }
+    });
+
     JsonNode tree = client.getCategoryTree();
     if (tree != null) {
       inventory.indexCategories(tree);
@@ -165,6 +211,70 @@ public final class Inventory {
     }
     inventory.indexArtifacts();
     return inventory;
+  }
+
+  private static Map<String, CedarClient.FolderItem> indexListing(List<CedarClient.FolderItem> items) {
+    Map<String, CedarClient.FolderItem> map = new LinkedHashMap<>(items.size());
+    for (CedarClient.FolderItem item : items) {
+      map.put(item.id(), item);
+    }
+    return map;
+  }
+
+  @FunctionalInterface
+  private interface FetchTask {
+    void run(String id) throws CedarCallException;
+  }
+
+  private static void fetchBatch(List<String> ids, int concurrency, FetchTask task) throws CedarCallException {
+    if (ids.isEmpty()) {
+      return;
+    }
+    if (concurrency <= 1 || ids.size() == 1) {
+      for (String id : ids) {
+        task.run(id);
+      }
+      return;
+    }
+    int workers = Math.min(concurrency, ids.size());
+    ExecutorService pool = Executors.newFixedThreadPool(workers, runnable -> {
+      Thread t = new Thread(runnable, "cadsr-inventory");
+      t.setDaemon(true);
+      return t;
+    });
+    try {
+      List<Future<Void>> futures = new ArrayList<>(ids.size());
+      for (String id : ids) {
+        futures.add(pool.submit(() -> {
+          task.run(id);
+          return null;
+        }));
+      }
+      for (Future<Void> future : futures) {
+        try {
+          future.get();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          futures.forEach(f -> f.cancel(true));
+          throw new CedarCallException("GET", "inventory", -1, "Interrupted while loading inventory");
+        } catch (ExecutionException e) {
+          futures.forEach(f -> f.cancel(true));
+          Throwable cause = e.getCause();
+          if (cause instanceof CedarCallException call) {
+            throw call;
+          }
+          if (cause instanceof RuntimeException runtime) {
+            throw runtime;
+          }
+          if (cause instanceof Error error) {
+            throw error;
+          }
+          throw new RuntimeException(cause);
+        }
+      }
+    } finally {
+      pool.shutdownNow();
+    }
   }
 
   void addConstraint(JsonNode body) {

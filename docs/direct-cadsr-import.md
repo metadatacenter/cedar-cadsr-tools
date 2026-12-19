@@ -457,6 +457,8 @@ The following options control writes and request timeouts.
 | `--plan-digest <digest>` | The reviewed plan digest. Required for apply. |
 | `--allow-production` | Permits apply against production. |
 | `--max-failures <n>` | The number of failed items after which an apply run stops. Default 25. |
+| `--concurrency <n>` | Parallel worker threads for inventory reads and independent writes. Default 8. |
+| `--no-inventory-cache` | Bypass `work-dir/inventory-cache.jsonl` and fetch every artifact live. |
 | `--timeout-seconds <s>` | The timeout of each CEDAR request. Default 60. |
 
 Changing any of the following options changes the plan digest.
@@ -466,6 +468,7 @@ Changing any of the following options changes the plan digest.
 | `--code-namespace <iri>` | The namespace of answer IRIs. Default `https://repo.metadatacenter.org/cadsr/value-domains/`. Choose it once, because changing it later changes every answer identity. |
 | `--code-source-acronym <acronym>` | The source acronym of coded entries. Default `LOCAL`. |
 | `--separate-code-meanings` | Offer conflicting current meanings as separate, version-qualified answers when each is fully identified. Off by default. |
+| `--duration` | Map reviewed elapsed-time domain `2848092v1` to native `xsd:duration`. Off by default; excludes `--duration-text`. |
 | `--duration-text` | Try [quantity-and-unit text](#experimental-duration-text) for new fields of domain `2848092v1`. Off by default. |
 | `--exclude-retired-codes` | Leaves permissible values with an end date out of each definition. By default they stay, so that recorded answers remain valid. |
 | `--allow-widening` | Rebinds existing fields even when the new rules accept more answers. |

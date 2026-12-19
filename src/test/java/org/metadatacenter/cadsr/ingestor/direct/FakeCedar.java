@@ -45,6 +45,11 @@ final class FakeCedar implements CedarClient {
   private final Map<String, Integer> failures = new HashMap<>();
   private JsonNode categoryTree = F.objectNode();
   private int sequence;
+  private int clock;
+
+  private String tick() {
+    return "2026-12-18T12:00:" + String.format("%02d", (++clock) % 60) + "." + clock + "Z";
+  }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Test controls
@@ -60,19 +65,29 @@ final class FakeCedar implements CedarClient {
     return this;
   }
 
-  List<String> operations() {
+  synchronized List<String> operations() {
     return List.copyOf(operations);
   }
 
-  long writes() {
+  synchronized long writes() {
     return operations.stream().filter(op -> !op.startsWith("get") && !op.startsWith("list")).count();
   }
 
-  int constraintCount() {
+  synchronized void clearOperations() {
+    operations.clear();
+  }
+
+  synchronized void deleteArtifact(String id) {
+    constraints.remove(id);
+    fields.remove(id);
+    folders.remove(id);
+  }
+
+  synchronized int constraintCount() {
     return constraints.size();
   }
 
-  int fieldCount() {
+  synchronized int fieldCount() {
     return fields.size();
   }
 
@@ -130,32 +145,38 @@ final class FakeCedar implements CedarClient {
   // Reads
 
   @Override
-  public List<String> listFolder(String folderId, String resourceType) throws CedarCallException {
-    track("list:" + resourceType);
-    Map<String, ObjectNode> source = resourceType.equals("value-constraint") ? constraints : fields;
-    List<String> ids = new ArrayList<>();
-    source.keySet().forEach(id -> {
-      if (folderId.equals(folders.get(id))) {
-        ids.add(id);
-      }
-    });
-    return ids;
+  public synchronized List<String> listFolder(String folderId, String resourceType) throws CedarCallException {
+    return listFolderItems(folderId, resourceType).stream().map(FolderItem::id).toList();
   }
 
   @Override
-  public Versioned getValueConstraint(String id) throws CedarCallException {
+  public synchronized List<FolderItem> listFolderItems(String folderId, String resourceType) throws CedarCallException {
+    track("list:" + resourceType);
+    Map<String, ObjectNode> source = resourceType.equals("value-constraint") ? constraints : fields;
+    List<FolderItem> items = new ArrayList<>();
+    source.forEach((id, body) -> {
+      if (folderId.equals(folders.get(id))) {
+        items.add(new FolderItem(id, body.path("bibo:status").asText(null), body.path("pav:version").asText(null),
+            body.path("pav:lastUpdatedOn").asText(null)));
+      }
+    });
+    return items;
+  }
+
+  @Override
+  public synchronized Versioned getValueConstraint(String id) throws CedarCallException {
     track("getConstraint");
     return versioned(require(constraints, id, "GET"));
   }
 
   @Override
-  public Versioned getField(String id) throws CedarCallException {
+  public synchronized Versioned getField(String id) throws CedarCallException {
     track("getField");
     return versioned(require(fields, id, "GET"));
   }
 
   @Override
-  public JsonNode getCategoryTree() throws CedarCallException {
+  public synchronized JsonNode getCategoryTree() throws CedarCallException {
     track("getCategoryTree");
     return categoryTree;
   }
@@ -164,7 +185,7 @@ final class FakeCedar implements CedarClient {
   // Value constraints
 
   @Override
-  public Versioned createValueConstraint(String folderId, String yaml) throws CedarCallException {
+  public synchronized Versioned createValueConstraint(String folderId, String yaml) throws CedarCallException {
     track("createConstraint");
     ObjectNode input = MiniYaml.parse(yaml);
     if (!"value-constraint".equals(input.path("type").asText())) {
@@ -211,7 +232,8 @@ final class FakeCedar implements CedarClient {
   }
 
   @Override
-  public Versioned replaceValueConstraint(String id, JsonNode body, @Nullable String etag) throws CedarCallException {
+  public synchronized Versioned replaceValueConstraint(String id, JsonNode body, @Nullable String etag)
+      throws CedarCallException {
     track("replaceConstraint");
     ObjectNode stored = require(constraints, id, "PUT");
     checkWritable(id, stored, etag, "PUT");
@@ -219,6 +241,7 @@ final class FakeCedar implements CedarClient {
     copy.put("@id", id);
     copy.put("pav:version", stored.path("pav:version").asText());
     copy.put("bibo:status", "bibo:draft");
+    copy.put("pav:lastUpdatedOn", tick());
     copy.set("pav:previousVersion", stored.get("pav:previousVersion"));
     constraints.put(id, copy);
     bump(id);
@@ -226,13 +249,14 @@ final class FakeCedar implements CedarClient {
   }
 
   @Override
-  public Versioned publishValueConstraint(String id, String newVersion, @Nullable String etag)
+  public synchronized Versioned publishValueConstraint(String id, String newVersion, @Nullable String etag)
       throws CedarCallException {
     track("publishConstraint");
     ObjectNode stored = require(constraints, id, "PATCH");
     checkWritable(id, stored, etag, "PATCH");
     stored.put("bibo:status", "bibo:published");
     stored.put("pav:version", newVersion);
+    stored.put("pav:lastUpdatedOn", tick());
     bump(id);
     return versioned(stored);
   }
@@ -241,7 +265,7 @@ final class FakeCedar implements CedarClient {
   // Fields
 
   @Override
-  public Versioned createField(String folderId, String yaml) throws CedarCallException {
+  public synchronized Versioned createField(String folderId, String yaml) throws CedarCallException {
     track("createField");
     ObjectNode input = MiniYaml.parse(yaml);
     String type = input.path("type").asText();
@@ -289,7 +313,7 @@ final class FakeCedar implements CedarClient {
   }
 
   @Override
-  public Versioned replaceField(String id, JsonNode body, @Nullable String etag) throws CedarCallException {
+  public synchronized Versioned replaceField(String id, JsonNode body, @Nullable String etag) throws CedarCallException {
     track("replaceField");
     ObjectNode stored = require(fields, id, "PUT");
     checkWritable(id, stored, etag, "PUT");
@@ -300,6 +324,7 @@ final class FakeCedar implements CedarClient {
     copy.put("@id", id);
     copy.put("pav:version", stored.path("pav:version").asText());
     copy.put("bibo:status", "bibo:draft");
+    copy.put("pav:lastUpdatedOn", tick());
     copy.set("pav:previousVersion", stored.get("pav:previousVersion"));
     if (copy.has("_valueConstraintRef")) {
       project(copy, "PUT");
@@ -310,12 +335,13 @@ final class FakeCedar implements CedarClient {
   }
 
   @Override
-  public Versioned publishField(String id, String newVersion, @Nullable String etag) throws CedarCallException {
+  public synchronized Versioned publishField(String id, String newVersion, @Nullable String etag) throws CedarCallException {
     track("publishField");
     ObjectNode stored = require(fields, id, "PATCH");
     checkWritable(id, stored, etag, "PATCH");
     stored.put("bibo:status", "bibo:published");
     stored.put("pav:version", newVersion);
+    stored.put("pav:lastUpdatedOn", tick());
     bump(id);
     return versioned(stored);
   }
@@ -324,7 +350,7 @@ final class FakeCedar implements CedarClient {
   // Commands
 
   @Override
-  public String createDraftSuccessor(String publishedId, String newVersion, String folderId)
+  public synchronized String createDraftSuccessor(String publishedId, String newVersion, String folderId)
       throws CedarCallException {
     track("createDraft");
     Map<String, ObjectNode> store = constraints.containsKey(publishedId) ? constraints : fields;
@@ -351,7 +377,7 @@ final class FakeCedar implements CedarClient {
   }
 
   @Override
-  public void attachCategories(String artifactId, List<String> categoryIds) throws CedarCallException {
+  public synchronized void attachCategories(String artifactId, List<String> categoryIds) throws CedarCallException {
     track("attachCategories");
     categoryLinks.computeIfAbsent(artifactId, k -> new ArrayList<>()).addAll(categoryIds);
   }
