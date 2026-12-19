@@ -187,15 +187,39 @@ class DirectImportToolTest {
     Path source = export(dir);
     assertEquals(DirectImportTool.USAGE, run("--offline", "--duration", "--duration-text",
         "--source", source.toString(), "--work-dir", dir.toString()));
-    for (String flag : List.of("--duration", "--temporal-rules", "--boolean")) {
+    for (String flag : List.of("--temporal-rules", "--boolean")) {
       assertEquals(DirectImportTool.USAGE, run(live(source, dir, "dry-run", flag)));
       assertEquals(DirectImportTool.OK, run("--offline", "--source", source.toString(), "--work-dir", dir.toString(),
           "--separate-code-meanings", flag));
       var options = read(dir.resolve("plan.json")).required("options");
       assertTrue(options.required("separateCodeMeanings").asBoolean());
-      assertTrue(options.required(flag.equals("--duration") ? "duration" :
-          flag.equals("--boolean") ? "nativeBoolean" : "temporalRules").asBoolean());
+      assertTrue(options.required(flag.equals("--boolean") ? "nativeBoolean" : "temporalRules").asBoolean());
       assertFalse(options.has("durationText"));
     }
+  }
+
+  @Test void nativeDurationAppliesLiveAndReconciles(@TempDir Path dir) throws Exception {
+    var domain = Synthetic.nonEnumerated("2848092", "1", "ISO21090PQTIMEv1.0");
+    Path source = dir.resolve("export.xml");
+    Files.writeString(source, Synthetic.export(Synthetic.cde("7110012", "1").domain(domain).xml()));
+    Path work = dir.resolve("work");
+    var cedar = ApplierTest.cedar();
+    assertEquals(DirectImportTool.OK, run(cedar, live(source, work, "dry-run")));
+    var baseline = read(work.resolve("plan.json"));
+    assertEquals("UNCONVERTED", baseline.at("/fields/0/action").asText());
+    assertEquals(DirectImportTool.REFUSED, run(cedar, live(source, work, "apply", "--duration",
+        "--plan-digest", baseline.required("digest").asText())));
+    assertEquals(0, cedar.writes());
+
+    assertEquals(DirectImportTool.OK, run(cedar, live(source, work, "dry-run", "--duration")));
+    var reviewed = read(work.resolve("plan.json"));
+    assertTrue(reviewed.at("/options/duration").asBoolean());
+    assertEquals("CREATE_BOUND", reviewed.at("/fields/0/action").asText());
+    assertEquals(DirectImportTool.OK, run(cedar, live(source, work, "apply", "--duration",
+        "--plan-digest", reviewed.required("digest").asText())));
+    assertEquals(1, cedar.constraints().size());
+    assertEquals(1, cedar.fieldCount());
+    assertEquals("xsd:duration",
+        cedar.constraints().values().iterator().next().at("/_valueConstraints/datatype").asText());
   }
 }

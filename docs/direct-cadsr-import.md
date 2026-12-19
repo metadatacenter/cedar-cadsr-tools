@@ -151,12 +151,12 @@ Each eligible field retains its own wording and points by domain key to one plan
 definition. A server ID is unavailable offline. Inspect `boolean-review-required` findings for other
 revisions, aliases, ISO null flavors or ambiguous source content. No answers or defaults are converted.
 
-### Native duration (offline)
+### Native duration
 
-Compare three offline plans in distinct work directories using the same local archive and
-`--separate-code-meanings`. Leave both duration flags off for the baseline, add `--duration` for the native
-comparison, and use only `--temporal-rules` in addition to the baseline flags for the precision comparison.
-Both new options require `--offline`. The native and text duration flags are mutually exclusive.
+Use `--duration` to map the reviewed elapsed-time domain `2848092v1` (`ISO21090PQTIMEv1.0`) to a native
+`xsd:duration` definition and `duration` fields in offline dry runs, live dry runs, apply, and reconcile
+runs. `--duration` and `--duration-text` are mutually exclusive; `--temporal-rules` and `--boolean` still
+require `--offline`.
 
 The native plan maps only non-enumerated `2848092v1` with datatype `ISO21090PQTIMEv1.0` and no unit,
 display mask, lengths, range, decimal places or permissible values. It proposes one `xsd:duration` definition

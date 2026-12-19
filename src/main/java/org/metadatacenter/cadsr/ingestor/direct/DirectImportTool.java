@@ -105,7 +105,7 @@ public final class DirectImportTool {
     options.addOption(Option.builder().longOpt("boolean")
         .desc("Plan reviewed native Boolean domains offline only.").build());
     options.addOption(Option.builder().longOpt("duration")
-        .desc("Plan native duration fields for domain 2848092v1 offline. Excludes --duration-text.").build());
+        .desc("Map reviewed elapsed-time domain 2848092v1 to native xsd:duration. Excludes --duration-text.").build());
     options.addOption(Option.builder().longOpt("temporal-rules")
         .desc("Plan shared temporal precision and zone rules offline.").build());
     options.addOption(Option.builder().longOpt("duration-text")
@@ -150,8 +150,8 @@ public final class DirectImportTool {
     }
     try {
       ImportOptions importOptions = importOptions(line);
-      if (!offline && (importOptions.duration() || importOptions.temporalRules() || importOptions.nativeBoolean())) {
-        throw new IllegalArgumentException("--boolean, --duration and --temporal-rules require --offline");
+      if (!offline && (importOptions.temporalRules() || importOptions.nativeBoolean())) {
+        throw new IllegalArgumentException("--boolean and --temporal-rules require --offline");
       }
       Path workDir = Path.of(line.getOptionValue("work-dir"));
       Files.createDirectories(workDir);
