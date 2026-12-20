@@ -95,7 +95,7 @@ public class FtpUtil {
           ftpClient.disconnect();
         }
       } catch (IOException ex) {
-        ex.printStackTrace();
+        logger.warn("Could not close the FTP session", ex);
       }
     }
   }

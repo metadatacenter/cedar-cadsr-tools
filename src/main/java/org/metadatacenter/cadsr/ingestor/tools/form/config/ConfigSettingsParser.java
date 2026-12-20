@@ -15,7 +15,7 @@ public class ConfigSettingsParser {
       logger.error("Error parsing command-line arguments: " + e.getMessage());
       logger.info("Please, follow the instructions below:");
       HelpFormatter formatter = new HelpFormatter();
-      formatter.printHelp( "mvn exec:java@cedar-cadsr-form-import -Dexec.args=\"[options]\"\nOptions:", options());
+      formatter.printHelp( "mvn exec:java@cedar-cadsr-form-translate -Dexec.args=\"[options]\"\nOptions:", options());
       System.exit(1);
       return null;
     }

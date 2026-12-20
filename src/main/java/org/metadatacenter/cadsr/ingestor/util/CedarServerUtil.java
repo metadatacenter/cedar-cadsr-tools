@@ -1,11 +1,8 @@
 package org.metadatacenter.cadsr.ingestor.util;
 
 import org.metadatacenter.model.CedarResourceType;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.UnsupportedEncodingException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -14,10 +11,7 @@ import static org.metadatacenter.constant.CedarQueryParameters.QP_RESOURCE_TYPES
 
 public class CedarServerUtil {
 
-  private static final Logger logger = LoggerFactory.getLogger(CedarServerUtil.class);
-
-  // When set, one address serves the resource, repository and terminology servers of every deployment, under
-  // /resource, /repo and /terminology. The tools' tests set it to answer for CEDAR; nothing else does.
+  // Tests route CEDAR requests to a loopback HTTP server.
   private static String serverBaseUrlOverride;
 
   static void overrideServerBaseUrl(String baseUrl) {
@@ -83,20 +77,6 @@ public class CedarServerUtil {
     throw new RuntimeException("Invalid target environment");
   }
 
-  public static String getTerminologyServerUrl(CedarServer cedarServer) {
-    if (serverBaseUrlOverride != null) {
-      return serverBaseUrlOverride + "/terminology";
-    }
-    if (Constants.CedarServer.LOCAL.equals(cedarServer)) {
-      return LOCAL_TERMINOLOGY_SERVER_URL;
-    } else if (Constants.CedarServer.STAGING.equals(cedarServer)) {
-      return STAGING_TERMINOLOGY_SERVER_URL;
-    } else if (Constants.CedarServer.PRODUCTION.equals(cedarServer)) {
-      return PRODUCTION_TERMINOLOGY_SERVER_URL;
-    }
-    throw new RuntimeException("Invalid target environment");
-  }
-
   public static String getCategoriesRestEndpoint(CedarServer cedarServer) {
     String serverUrl = getResourceServerUrl(cedarServer);
     return serverUrl + "/categories";
@@ -113,26 +93,6 @@ public class CedarServerUtil {
     return serverUrl + "/categories/tree";
   }
 
-  public static String getLoadValueSetsOntologyEndpoint(CedarServer cedarServer) {
-    String serverUrl = getResourceServerUrl(cedarServer);
-    return serverUrl + "/command/load-valuesets-ontology";
-  }
-
-  public static String getJobEndpoint(String jobId, CedarServer cedarServer) throws UnsupportedEncodingException {
-    String serverUrl = getResourceServerUrl(cedarServer);
-    return serverUrl + "/jobs/" + GeneralUtil.encodeIfNeeded(jobId);
-  }
-
-  public static String getAttachCategoriesEndpoint(CedarServer cedarServer) {
-    String serverUrl = getResourceServerUrl(cedarServer);
-    return serverUrl + "/command/attach-categories";
-  }
-
-  public static String getIntegratedSearchEndpoint(CedarServer cedarServer) {
-    String serverUrl = getTerminologyServerUrl(cedarServer);
-    return serverUrl + "/bioportal/integrated-search";
-  }
-
   private static String folderSelector(String value) {
     if (value.contains("%")) value = java.net.URLDecoder.decode(value, java.nio.charset.StandardCharsets.UTF_8);
     String selector = org.metadatacenter.id.CedarResourceAddress.selector(value);
@@ -143,12 +103,6 @@ public class CedarServerUtil {
     String resourceServerUrl = CedarServerUtil.getResourceServerUrl(cedarServer);
     folderId = java.net.URLEncoder.encode(folderSelector(folderId), java.nio.charset.StandardCharsets.UTF_8);
     return resourceServerUrl + "/templates?folder_id=" + folderId;
-  }
-
-  public static String getTemplateFieldsEndpoint(String folderId, CedarServer cedarServer) throws UnsupportedEncodingException {
-    String resourceServerUrl = CedarServerUtil.getResourceServerUrl(cedarServer);
-    folderId = java.net.URLEncoder.encode(folderSelector(folderId), java.nio.charset.StandardCharsets.UTF_8);
-    return resourceServerUrl + "/template-fields?folder_id=" + folderId;
   }
 
   public static String getTemplateFieldEndPoint(String fieldId, CedarServer cedarServer) throws UnsupportedEncodingException {
@@ -169,21 +123,6 @@ public class CedarServerUtil {
     if (resourceTypes != null && resourceTypes.size() > 0) {
       String types = resourceTypes.stream().map(CedarResourceType::getValue).collect(Collectors.joining(","));
       url += QP_RESOURCE_TYPES + "=" + types;
-    }
-    return url;
-  }
-
-  public static String getCdesInFolderExtractEndPoint(String cedarFolderId, List<String> fieldNames,
-                                                      boolean includeCategoryIds, CedarServer cedarServer) throws UnsupportedEncodingException {
-    String resourceServerUrl = CedarServerUtil.getResourceServerUrl(cedarServer);
-    String folderId = java.net.URLEncoder.encode(org.metadatacenter.id.CedarResourceAddress.pathId(folderSelector(cedarFolderId)), java.nio.charset.StandardCharsets.UTF_8);
-    String url = resourceServerUrl + "/folders/" + folderId + "/contents-extract?resource_types=field";
-    List<String> updatedFieldNames = new ArrayList<>(fieldNames); // Create a copy because we may update it to include 'categories'
-    if (includeCategoryIds) {
-      updatedFieldNames.add("categories");
-    }
-    if (updatedFieldNames.size() > 0) {
-      url = url + "&field_names=" + String.join(",", updatedFieldNames);
     }
     return url;
   }

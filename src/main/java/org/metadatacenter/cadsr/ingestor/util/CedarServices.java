@@ -3,14 +3,10 @@ package org.metadatacenter.cadsr.ingestor.util;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.metadatacenter.cadsr.ingestor.direct.model.Versions;
 import org.metadatacenter.cadsr.ingestor.category.CategoryStats;
 import org.metadatacenter.cadsr.ingestor.category.CategoryTreeNode;
 import org.metadatacenter.cadsr.ingestor.category.CedarCategory;
-import org.metadatacenter.cadsr.ingestor.cde.CdeStats;
-import org.metadatacenter.cadsr.ingestor.cde.CdeSummary;
-import org.metadatacenter.constant.CedarHeaderParameters;
 import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.server.neo4j.cypher.NodeProperty;
 import org.slf4j.Logger;
@@ -29,78 +25,6 @@ public class CedarServices {
 
   private static final Logger logger = LoggerFactory.getLogger(CedarServices.class);
   private static final ObjectMapper objectMapper = new ObjectMapper();
-
-  /** Queues the import and returns the identifier of the job the resource server started for it. */
-  public static String loadValueSetsOntology(CedarServer server, String apiKey) throws IOException {
-    String endpoint = CedarServerUtil.getLoadValueSetsOntologyEndpoint(server);
-    HttpURLConnection connection = ConnectionUtil.createAndOpenConnection("POST", endpoint, apiKey);
-    int responseCode = connection.getResponseCode();
-    if (responseCode == HttpURLConnection.HTTP_ACCEPTED) {
-      String response = ConnectionUtil.readResponseMessage(connection.getInputStream());
-      connection.disconnect();
-      return JsonUtil.extractJsonFieldValueAsText(response, "jobId");
-    } else {
-      String message = "Error calling resource server to load the value sets ontology; response code = " + responseCode;
-      logger.error(message);
-      throw new InternalError(message);
-    }
-  }
-
-  // Returns: "NOT_YET_INITIATED", "IN_PROGRESS", "COMPLETE", "ERROR"
-  public static String loadValueSetsOntologyStatus(String jobId, CedarServer server, String apiKey) throws IOException {
-    String endpoint = CedarServerUtil.getJobEndpoint(jobId, server);
-    HttpURLConnection connection = ConnectionUtil.createAndOpenConnection("GET", endpoint, apiKey);
-    int responseCode = connection.getResponseCode();
-    if (responseCode == HttpURLConnection.HTTP_OK) {
-      String response = ConnectionUtil.readResponseMessage(connection.getInputStream());
-      String importStatus = JsonUtil.extractJsonFieldValueAsText(response, "importStatus");
-      connection.disconnect();
-      return importStatus;
-    } else {
-      String message = "Error calling resource server to get value sets ontology loading status; response code = " + responseCode;
-      logger.error(message);
-      throw new InternalError(message);
-    }
-  }
-
-  /*** Field services ***/
-
-  public static List<CdeSummary> findCdeSummariesInFolder(String cedarFolderId, List<String> fieldNames,
-                                                          boolean includeCategoryIds, CedarServer server, String apiKey) throws IOException {
-
-    List<CdeSummary> cdeSummaries = new ArrayList<>();
-
-    boolean finished = false;
-    int offset = 0;
-    int limit = 100;
-    while (!finished) {
-      String endpoint = CedarServerUtil.getCdesInFolderExtractEndPoint(cedarFolderId, fieldNames, includeCategoryIds,  server);
-      endpoint = endpoint + "&offset=" + offset + "&limit=" + limit;
-      HttpURLConnection connection = ConnectionUtil.createAndOpenConnection("GET", endpoint, apiKey);
-      int responseCode = connection.getResponseCode();
-      if (responseCode == HttpURLConnection.HTTP_OK) {
-        String response = ConnectionUtil.readResponseMessage(connection.getInputStream());
-        connection.disconnect();
-        List<JsonNode> resources = JsonUtil.extractJsonFieldAsList(response, "resources");
-        for (JsonNode resource : resources) {
-          cdeSummaries.add(objectMapper.treeToValue(resource, CdeSummary.class));
-        }
-        int totalCount =  JsonUtil.extractJsonFieldValueAsInt(response, "totalCount");
-        if (cdeSummaries.size() >= totalCount) {
-          finished = true;
-        }
-        else {
-          offset += limit;
-        }
-        logger.info(cdeSummaries.size() + "/" + totalCount + " CDEs retrieved.");
-      } else {
-        String message = "Error retrieving CDE summaries: " + ConnectionUtil.readErrorMessage(connection);
-        logger.error(message);
-        throw new InternalError(message);
-      }
-    }
-    return cdeSummaries;
-  }
 
   public static Map<String, Object> getFieldById(String fieldId, CedarServer server, String apiKey) throws IOException {
     String fieldEndpoint = CedarServerUtil.getTemplateFieldEndPoint(fieldId, server);
@@ -155,7 +79,7 @@ public class CedarServices {
    */
   public static Optional<Map<String, Object>> searchCdeByPublicIdAndVersion(String publicId, String version,
                                                                             CedarServer cedarServer, String apiKey) throws IOException {
-    String reformattedVersion = CdeUtil.reformatVersioningNumber(version);
+    String reformattedVersion = Versions.cdeFieldVersion(version);
     List<CedarResourceType> resourceTypes = List.of(CedarResourceType.FIELD);
     String searchEndpoint = CedarServerUtil.getSearchEndPoint(publicId, resourceTypes, cedarServer);
     HttpURLConnection connection = ConnectionUtil.createAndOpenConnection("GET", searchEndpoint, apiKey);
@@ -184,49 +108,6 @@ public class CedarServices {
       String message = "Error retrieving CDE: " + ConnectionUtil.readErrorMessage(connection);
       throw new InternalError(message);
     }
-  }
-
-  public static String createCde(Map<String, Object> cdeFieldMap, String cdeHashCode, String cedarFolderId,
-                                 CedarServer cedarEnvironment, String apiKey) {
-
-    HttpURLConnection conn = null;
-    String cedarCdeId = null;
-    try {
-
-      String templateFieldsEndpoint = CedarServerUtil.getTemplateFieldsEndpoint(cedarFolderId, cedarEnvironment);
-
-      // Extract the categories from the map if they are still there. They are not part of the CEDAR model, so we
-      // don't want to post them
-      cdeFieldMap.remove(CDE_CATEGORY_IDS_FIELD);
-
-      String payload = objectMapper.writeValueAsString(cdeFieldMap);
-      conn = ConnectionUtil.createAndOpenConnection("POST", templateFieldsEndpoint, apiKey);
-
-      // Set hash code
-      conn.setRequestProperty(CedarHeaderParameters.SOURCE_HASH, cdeHashCode);
-
-      OutputStream os = conn.getOutputStream();
-      os.write(payload.getBytes(StandardCharsets.UTF_8));
-      os.flush();
-      int responseCode = conn.getResponseCode();
-      if (responseCode >= HttpURLConnection.HTTP_BAD_REQUEST) {
-        ConnectionUtil.logErrorMessageAndThrowException("Error creating CDE", conn);
-      } else {
-        // Read the CDE @id
-        String response = ConnectionUtil.readResponseMessage(conn.getInputStream());
-        cedarCdeId = JsonUtil.extractJsonFieldValueAsText(response, JSON_LD_ID);
-
-        logger.info("CDE created successfully: " + CdeUtil.generateCdeUniqueId(cdeFieldMap) + "; CEDAR Id: " + cedarCdeId);
-        CdeStats.getInstance().numberOfCdesCreated++;
-      }
-    } catch (Exception e) {
-      logger.error(e.toString());
-    } finally {
-      if (conn != null) {
-        conn.disconnect();
-      }
-    }
-    return cedarCdeId;
   }
 
   /*** Category Services ***/
@@ -298,29 +179,6 @@ public class CedarServices {
     return cedarCategoryId;
   }
 
-  public static Map<String, String> getCategoryUniqueIdsToCedarCategoryIdsMap(Constants.CedarServer targetEnvironment, String apiKey) throws IOException {
-    String endpoint = CedarServerUtil.getCategoryTreeEndpoint(targetEnvironment);
-    Map<String, String> categoryUniqueIdsMap = null;
-    HttpURLConnection conn = null;
-    try {
-      conn = ConnectionUtil.createAndOpenConnection("GET", endpoint, apiKey);
-      int responseCode = conn.getResponseCode();
-      if (responseCode >= HttpURLConnection.HTTP_BAD_REQUEST) {
-        GeneralUtil.logErrorMessage(conn);
-      } else {
-        // Read the category tree
-        String response = ConnectionUtil.readResponseMessage(conn.getInputStream());
-        JsonNode categoryTree = objectMapper.readTree(response);
-        categoryUniqueIdsMap = CategoryUtil.getCategoryUniqueIdsFromCategoryTree(categoryTree);
-      }
-    } finally {
-      if (conn != null) {
-        conn.disconnect();
-      }
-    }
-    return categoryUniqueIdsMap;
-  }
-
   public static CedarCategory getCedarCategoryTree(Constants.CedarServer targetEnvironment, String apiKey) throws IOException {
     String endpoint = CedarServerUtil.getCategoryTreeEndpoint(targetEnvironment);
     HttpURLConnection conn = null;
@@ -378,69 +236,6 @@ public class CedarServices {
     }
   }
 
-  /*** CDE-Category Services ***/
-
-  public static void attachCdeToCategories(String cedarCdeId, List<String> cedarCategoryIds, boolean reviewMode,
-                                 CedarServer cedarEnvironment, String apiKey) {
-    attachCdeToCategories(cedarCdeId, cedarCategoryIds, reviewMode,
-        CedarServerUtil.getAttachCategoriesEndpoint(cedarEnvironment), apiKey);
-  }
-
-  /**
-   * Attach a CDE to multiple categories (making a single REST call)
-   */
-  public static void attachCdeToCategories(String cedarCdeId, List<String> cedarCategoryIds, boolean reviewMode,
-                                           String endpoint, String apiKey) {
-
-    if (cedarCategoryIds.size() > 0) {
-      logger.info("Attaching CDE to the following categories: ");
-      for (String cedarCategoryId : cedarCategoryIds) {
-        logger.info(" - " + cedarCategoryId);
-      }
-    }
-
-    if (!cedarCategoryIds.isEmpty()) {
-
-      ObjectNode node = objectMapper.createObjectNode();
-      node.put(CEDAR_CATEGORY_ATTACH_ARTIFACT_ID, cedarCdeId);
-      ArrayNode array = objectMapper.valueToTree(cedarCategoryIds);
-      node.putArray(CEDAR_CATEGORY_ATTACH_CATEGORY_IDS).addAll(array);
-
-      HttpURLConnection conn = null;
-      try {
-        String payload = objectMapper.writeValueAsString(node);
-        conn = ConnectionUtil.createAndOpenConnection("POST", endpoint, apiKey);
-        OutputStream os = conn.getOutputStream();
-        os.write(payload.getBytes(StandardCharsets.UTF_8));
-        os.flush();
-        int responseCode = conn.getResponseCode();
-        if (responseCode >= HttpURLConnection.HTTP_BAD_REQUEST) {
-          GeneralUtil.logErrorMessage(conn);
-        } else {
-          logger.info("CDE attached successfully to categories");
-          if (reviewMode) {
-            CdeStats.getInstance().numberOfCdeToCategoryRelationsCreatedAfterReview += cedarCategoryIds.size();
-          }
-          else {
-            CdeStats.getInstance().numberOfCdeToCategoryRelationsCreatedWhenCreatingCdes += cedarCategoryIds.size();
-          }
-        }
-      } catch (JsonProcessingException e) {
-        e.printStackTrace();
-      } catch (IOException e) {
-        logger.error(e.toString());
-      } finally {
-        if (conn != null) {
-          conn.disconnect();
-        }
-      }
-    } else {
-      String message = "No category ids provided";
-      logger.error(message);
-      throw new IllegalArgumentException(message);
-    }
-  }
-
   /*** Template Services ***/
 
   public static String createTemplate(Map<String, Object> templateMap, String cedarFolderId,
@@ -471,39 +266,6 @@ public class CedarServices {
       }
     }
     return cedarTemplateId;
-  }
-
-  /*** Terminology Services ***/
-  public static Map<String, Object> integratedSearch(Map<String, Object> valueConstraints, int offset, int limit,
-                                                     CedarServer cedarEnvironment, String apiKey) throws IOException, RuntimeException {
-    HttpURLConnection conn = null;
-    Map<String, Object> resultsMap = new HashMap<>();
-    try {
-      String integratedSearchEndpoint = CedarServerUtil.getIntegratedSearchEndpoint(cedarEnvironment);
-      Map<String, Object> payloadMap = new HashMap<>();
-      payloadMap.put("valueConstraints", valueConstraints);
-      payloadMap.put("offset", offset);
-      payloadMap.put("limit", limit);
-      String payload = objectMapper.writeValueAsString(payloadMap);
-      conn = ConnectionUtil.createAndOpenConnection("POST", integratedSearchEndpoint, apiKey);
-      OutputStream os = conn.getOutputStream();
-      os.write(payload.getBytes(StandardCharsets.UTF_8));
-      os.flush();
-      int responseCode = conn.getResponseCode();
-      if (responseCode >= HttpURLConnection.HTTP_BAD_REQUEST) {
-        String message = "Error running integrated search. Payload: " + payload;
-        logger.error(message);
-        throw new RuntimeException(message);
-      } else {
-        String response = ConnectionUtil.readResponseMessage(conn.getInputStream());
-        resultsMap = objectMapper.readValue(response, HashMap.class);
-      }
-    } finally {
-      if (conn != null) {
-        conn.disconnect();
-      }
-    }
-    return resultsMap;
   }
 
 }

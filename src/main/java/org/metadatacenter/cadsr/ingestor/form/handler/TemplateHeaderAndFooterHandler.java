@@ -1,8 +1,6 @@
 package org.metadatacenter.cadsr.ingestor.form.handler;
 
 import org.metadatacenter.cadsr.form.schema.Form;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import org.jspecify.annotations.Nullable;
 import java.util.*;
@@ -10,9 +8,6 @@ import java.util.*;
 import static org.metadatacenter.model.ModelNodeNames.*;
 
 public class TemplateHeaderAndFooterHandler implements ModelHandler {
-
-  private static final Logger logger = LoggerFactory.getLogger(TemplateHeaderAndFooterHandler.class);
-
 
   private String header = null;
   private String footer = null;
@@ -54,6 +49,5 @@ public class TemplateHeaderAndFooterHandler implements ModelHandler {
       ((Map<String, Object>)fieldMap.get(UI)).put(UI_FOOTER, getFooter());
     }
   }
-
 
 }

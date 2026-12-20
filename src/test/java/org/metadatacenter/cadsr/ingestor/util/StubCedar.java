@@ -15,14 +15,13 @@ import java.util.function.Function;
 
 /**
  * A local server that answers for CEDAR while it runs: the resource server under /resource, the repository server
- * under /repo and the terminology server under /terminology. It records every request, and answers each from the
+ * under /repo. It records every request, and answers each from the
  * most recently added route whose method matches and whose path starts with the route's; a request no route
  * matches gets 404.
  */
 public final class StubCedar implements AutoCloseable {
 
-  public record Request(String method, String path, String query, String authorization, String sourceHash,
-                        String body) {
+  public record Request(String method, String path, String query, String authorization, String body) {
   }
 
   public record Reply(int status, String body) {
@@ -83,7 +82,6 @@ public final class StubCedar implements AutoCloseable {
   private void handle(HttpExchange exchange) throws IOException {
     Request request = new Request(exchange.getRequestMethod(), exchange.getRequestURI().getRawPath(),
         exchange.getRequestURI().getRawQuery(), exchange.getRequestHeaders().getFirst("Authorization"),
-        exchange.getRequestHeaders().getFirst("CEDAR-Source-Hash"),
         new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
     requests.add(request);
     Reply reply = new Reply(404, "{\"message\": \"no route\"}");

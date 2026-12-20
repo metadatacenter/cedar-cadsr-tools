@@ -9,39 +9,38 @@ import org.junit.jupiter.api.Test;
 import org.metadatacenter.cadsr.form.schema.Form;
 import org.metadatacenter.cadsr.form.schema.Module;
 import org.metadatacenter.cadsr.form.schema.Question;
+import org.metadatacenter.cadsr.ingestor.direct.mapping.ImportOptions;
+import org.metadatacenter.cadsr.ingestor.util.Constants;
 import org.metadatacenter.cadsr.ingestor.util.StubCedar;
 import org.metadatacenter.cadsr.ingestor.util.StubCedar.Reply;
 
 import java.io.InputStream;
 import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/**
- * A caDSR form becomes a CEDAR template: each module a section break, and each question whose CDE CEDAR holds the
- * field that CDE became, in the form's order. A question's wording replaces the CDE's label, and when the CDE draws
- * its values from a value set, the form's own list of answers becomes actions on that set: a value the form leaves
- * out is deleted, and a value the form places elsewhere is moved there. A question whose CDE CEDAR lacks is left out
- * and reported.
- * <p>
- * The example form has two modules and nine questions. CEDAR here holds the CDEs of two of them: the patient's
- * initials, a plain text field, and the patient's gender, whose value set has a value the form does not offer.
- */
 @Tag("integration")
 class FormParserTest {
 
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final String INITIALS = "https://repo.metadatacenter.orgx/template-fields/11111111-1111-2222-3333-444455556666";
   private static final String GENDER = "https://repo.metadatacenter.orgx/template-fields/22222222-1111-2222-3333-444455556666";
-  private static final String GENDER_VALUES = "https://cadsr.nci.nih.gov/metadata/CADSR-VS/VD62";
+  private static final String GENDER_VALUES = ImportOptions.DEFAULT_CODE_NAMESPACE + "2015156/codes/";
 
+  private Form form;
+  private String genderRules = """
+      "_valueConstraints": {"classes": [%s]}""".formatted(
+          String.join(",", value("UNKNOWN"), value("FEMALE"), value("NOT%20REPORTED"), value("MALE")));
   private StubCedar cedar;
 
   @BeforeEach
   void startCedar() throws Exception {
+    try (InputStream in = getClass().getResourceAsStream("/xml/examples/forms/form2.xml")) {
+      form = FormUtil.getForm(in);
+    }
     cedar = StubCedar.start();
     cedar.answer("GET", "/resource/search", request -> {
       if (request.query().startsWith("q=2001039&")) {
@@ -55,20 +54,13 @@ class FormParserTest {
     cedar.answer("GET", "/resource/template-fields/11111111", 200, """
         {"@id": "%s", "schema:name": "Person Initials (2001039)", "schema:description": "Initials",
          "skos:prefLabel": "Initials", "_ui": {"inputType": "textfield"}}""".formatted(INITIALS));
-    cedar.answer("GET", "/resource/template-fields/22222222", 200, """
+    cedar.answer("GET", "/resource/template-fields/22222222", request -> new Reply(200, """
         {"@id": "%s", "schema:name": "Person Gender v6.0 (62)", "schema:description": "Gender",
-         "skos:prefLabel": "Gender", "_ui": {"inputType": "textfield"},
-         "_valueConstraints": {"valueSets": [{"uri": "%s", "name": "Gender"}]}}""".formatted(GENDER, GENDER_VALUES));
+         "skos:prefLabel": "Gender", "_ui": {"inputType": "textfield"}, %s}""".formatted(GENDER, genderRules)));
     cedar.answer("GET", "/resource/template-fields/11111111-1111-2222-3333-444455556666/report", 200,
         "{\"parentPath\": \"/Shared/CDE\"}");
     cedar.answer("GET", "/resource/template-fields/22222222-1111-2222-3333-444455556666/report", 200,
         "{\"parentPath\": \"/Shared/CDE\"}");
-    cedar.answer("POST", "/terminology/bioportal/integrated-search", request -> {
-      int offset = read(request.body()).get("offset").asInt();
-      String values = offset > 0 ? "" : String.join(",", value("UNKNOWN"), value("FEMALE"), value("NOT REPORTED"),
-          value("MALE"));
-      return new Reply(200, "{\"collection\": [" + values + "]}");
-    });
   }
 
   @AfterEach
@@ -76,14 +68,52 @@ class FormParserTest {
     cedar.close();
   }
 
+  private FormParseResult translate() throws Exception {
+    return FormUtil.getTemplateMapFromForm(form, "form-parser-test", Constants.CedarServer.LOCAL, "key");
+  }
+
+  @Test
+  void sharedAnswersKeepTheirExactRevisionAndOrder() throws Exception {
+    genderRules = """
+        "_valueConstraintRef": {"id":"https://repo.metadatacenter.orgx/value-constraints/abc","version":"1.2.3"},
+        "_valueConstraints": {"classes": [%s]}""".formatted(
+            String.join(",", value("UNKNOWN"), value("FEMALE"), value("MALE")));
+    JsonNode template = JSON.valueToTree(translate().getTemplateMap());
+    JsonNode gender = template.path("properties").path("Person Gender v6_0 (62)");
+    assertEquals("1.7.0", template.path("schema:schemaVersion").asText());
+    assertEquals("1.2.3", gender.path("_valueConstraintRef").path("version").asText());
+    assertEquals(GENDER_VALUES + "UNKNOWN", gender.at("/_valueConstraints/classes/0/uri").asText());
+  }
+
+  @Test
+  void refusesToNarrowASharedListOrDropAnInlineDefault() {
+    String original = genderRules;
+    genderRules = """
+        "_valueConstraintRef": {"id":"https://repo.metadatacenter.orgx/value-constraints/abc","version":"1.2.3"},
+        """ + original;
+    assertThrows(IllegalArgumentException.class, this::translate);
+    genderRules = original.replace("\"classes\"", """
+        "defaultValue": {"termUri": "%sNOT%%20REPORTED"}, "classes" """.formatted(GENDER_VALUES));
+    assertThrows(IllegalArgumentException.class, this::translate);
+  }
+
+  @Test
+  void rejectsExternalOrUnmatchedListsWithoutLookingUpAnswers() {
+    String original = genderRules;
+    for (String rules : List.of("""
+        "_valueConstraints": {"valueSets": [{"uri":"https://example.org/external"}]}""",
+        original.replace("2015156/codes/", "999/codes/"), original.replace("FEMALE", "MALE"),
+        original.replace("FEMALE", "female"), original.replace("NOT%20REPORTED", "NOT REPORTED"),
+        original.replace("\"classes\"", "\"branches\":[{}], \"classes\""))) {
+      genderRules = rules;
+      assertThrows(IllegalArgumentException.class, this::translate, rules);
+    }
+    assertTrue(cedar.requests().stream().allMatch(request -> request.method().equals("GET")));
+  }
+
   @Test
   void aFormBecomesATemplateOfTheCdesCedarHolds() throws Exception {
-    Form form;
-    try (InputStream in = getClass().getResourceAsStream("/xml/examples/forms/form2.xml")) {
-      form = FormUtil.getForm(in);
-    }
-
-    FormParseResult result = FormUtil.getTemplateMapFromForm(form, "form-parser-test");
+    FormParseResult result = translate();
     JsonNode template = JSON.valueToTree(result.getTemplateMap());
 
     assertEquals("2725838", template.get("schema:identifier").asText());
@@ -104,17 +134,11 @@ class FormParserTest {
     assertEquals(questionText(form, "2001039"), template.get("properties").get(initials).get("skos:prefLabel").asText(),
         "the question's wording becomes the field's label");
 
-    JsonNode actions = template.get("properties").get(gender).get("_valueConstraints").get("actions");
-    assertEquals(2, actions.size(), "actions: " + actions);
-    assertEquals("delete", actions.get(0).get("action").asText());
-    assertEquals(GENDER_VALUES + "/NOT REPORTED", actions.get(0).get("termUri").asText(),
-        "the value the form leaves out is deleted");
-    assertEquals("CADSR-VS", actions.get(0).get("source").asText());
-    assertEquals("move", actions.get(1).get("action").asText());
-    assertEquals(GENDER_VALUES + "/UNKNOWN", actions.get(1).get("termUri").asText());
-    assertEquals(3, actions.get(1).get("to").asInt(), "UNKNOWN moves to the form's third place");
-    assertEquals(1, cedar.requests("POST", "/terminology/bioportal/integrated-search").size(),
-        "the value set is read until a page comes back short");
+    JsonNode constraints = template.get("properties").get(gender).get("_valueConstraints");
+    assertFalse(constraints.has("actions"));
+    assertEquals(List.of(GENDER_VALUES + "FEMALE", GENDER_VALUES + "MALE", GENDER_VALUES + "UNKNOWN"),
+        constraints.get("classes").findValuesAsText("uri"));
+    assertTrue(cedar.requests().stream().allMatch(request -> request.method().equals("GET")));
 
     assertTrue(result.getReportMessages().containsAll(List.of(
         "Added section: DEMOGRAPHY",
@@ -132,8 +156,7 @@ class FormParserTest {
   }
 
   private static String value(String notation) {
-    return "{\"@id\": \"" + GENDER_VALUES + "/" + notation + "\", \"notation\": \"" + notation
-        + "\", \"source\": \"https://data.bioontology.org/ontologies/CADSR-VS\"}";
+    return "{\"uri\":\"" + GENDER_VALUES + notation + "\"}";
   }
 
   private static String questionText(Form form, String dataElementPublicId) {
@@ -149,13 +172,5 @@ class FormParserTest {
 
   private static List<String> strings(JsonNode array) {
     return java.util.stream.StreamSupport.stream(array.spliterator(), false).map(JsonNode::asText).toList();
-  }
-
-  private static JsonNode read(String body) {
-    try {
-      return JSON.readTree(body);
-    } catch (java.io.IOException e) {
-      throw new java.io.UncheckedIOException(e);
-    }
   }
 }

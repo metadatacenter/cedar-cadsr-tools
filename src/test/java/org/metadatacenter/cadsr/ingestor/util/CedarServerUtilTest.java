@@ -38,12 +38,10 @@ class CedarServerUtilTest {
   @Test
   void eachDeploymentHasItsOwnServers() {
     assertEquals(Map.of(
-            CedarServer.LOCAL, List.of("https://resource.metadatacenter.orgx", "https://repo.metadatacenter.orgx",
-                "https://terminology.metadatacenter.orgx"),
+            CedarServer.LOCAL, List.of("https://resource.metadatacenter.orgx", "https://repo.metadatacenter.orgx"),
             CedarServer.STAGING, List.of("https://resource.staging.metadatacenter.org",
-                "https://repo.staging.metadatacenter.org", "https://terminology.staging.metadatacenter.org"),
-            CedarServer.PRODUCTION, List.of("https://resource.metadatacenter.org", "https://repo.metadatacenter.org",
-                "https://terminology.metadatacenter.org")),
+                "https://repo.staging.metadatacenter.org"),
+            CedarServer.PRODUCTION, List.of("https://resource.metadatacenter.org", "https://repo.metadatacenter.org")),
         Map.of(CedarServer.LOCAL, servers(CedarServer.LOCAL), CedarServer.STAGING, servers(CedarServer.STAGING),
             CedarServer.PRODUCTION, servers(CedarServer.PRODUCTION)));
   }
@@ -52,23 +50,9 @@ class CedarServerUtilTest {
   void aFolderIsAddressedTheSameHoweverItArrives() throws Exception {
     String encoded = java.net.URLEncoder.encode(FOLDER_ID, java.nio.charset.StandardCharsets.UTF_8);
     for (String folder : List.of(FOLDER_ID, encoded, FOLDER_UUID)) {
-      assertEquals("https://resource.metadatacenter.orgx/template-fields?folder_id=folders%2F" + FOLDER_UUID,
-          CedarServerUtil.getTemplateFieldsEndpoint(folder, CedarServer.LOCAL), folder);
       assertEquals("https://resource.metadatacenter.orgx/templates?folder_id=folders%2F" + FOLDER_UUID,
           CedarServerUtil.getTemplatesEndpoint(folder, CedarServer.LOCAL), folder);
     }
-  }
-
-  @Test
-  void theCdeExtractAsksForTheFieldsTheUpdaterCompares() throws Exception {
-    List<String> fields = List.of("schema:identifier", "pav:version", "sourceHash");
-    String base = "https://resource.metadatacenter.orgx/folders/" + FOLDER_UUID + "/contents-extract?resource_types=field";
-    assertEquals(base + "&field_names=schema:identifier,pav:version,sourceHash,categories",
-        CedarServerUtil.getCdesInFolderExtractEndPoint(FOLDER_ID, fields, true, CedarServer.LOCAL));
-    assertEquals(base + "&field_names=schema:identifier,pav:version,sourceHash",
-        CedarServerUtil.getCdesInFolderExtractEndPoint(FOLDER_ID, fields, false, CedarServer.LOCAL));
-    assertEquals(base, CedarServerUtil.getCdesInFolderExtractEndPoint(FOLDER_ID, List.of(), false, CedarServer.LOCAL));
-    assertEquals(List.of("schema:identifier", "pav:version", "sourceHash"), fields, "the caller's list is left alone");
   }
 
   @Test
@@ -81,20 +65,13 @@ class CedarServerUtilTest {
   }
 
   @Test
-  void categoryAndCommandEndpointsSitOnTheResourceServer() throws Exception {
+  void categoryEndpointsSitOnTheResourceServer() throws Exception {
     String resource = "https://resource.staging.metadatacenter.org";
     CedarServer staging = CedarServer.STAGING;
     assertEquals(resource + "/categories", CedarServerUtil.getCategoriesRestEndpoint(staging));
     assertEquals(resource + "/categories/tree", CedarServerUtil.getCategoryTreeEndpoint(staging));
     assertEquals(resource + "/categories/https%3A%2F%2Frepo.staging.metadatacenter.org%2Fcategories%2Fc1",
         CedarServerUtil.getCategoryRestEndpoint("https://repo.staging.metadatacenter.org/categories/c1", staging));
-    assertEquals(resource + "/command/attach-categories", CedarServerUtil.getAttachCategoriesEndpoint(staging));
-    assertEquals(resource + "/command/load-valuesets-ontology",
-        CedarServerUtil.getLoadValueSetsOntologyEndpoint(staging));
-    assertEquals(resource + "/jobs/7d3f0a52-41e8-4c6b-9a2f-0e5d8c1b7a93",
-        CedarServerUtil.getJobEndpoint("7d3f0a52-41e8-4c6b-9a2f-0e5d8c1b7a93", staging));
-    assertEquals("https://terminology.staging.metadatacenter.org/bioportal/integrated-search",
-        CedarServerUtil.getIntegratedSearchEndpoint(staging));
   }
 
   @Test
@@ -127,7 +104,6 @@ class CedarServerUtilTest {
   }
 
   private static List<String> servers(CedarServer server) {
-    return List.of(CedarServerUtil.getResourceServerUrl(server), CedarServerUtil.getRepoServerUrl(server),
-        CedarServerUtil.getTerminologyServerUrl(server));
+    return List.of(CedarServerUtil.getResourceServerUrl(server), CedarServerUtil.getRepoServerUrl(server));
   }
 }

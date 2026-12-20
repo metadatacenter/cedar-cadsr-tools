@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.metadatacenter.cadsr.ingestor.category.CategoryTreeNode;
 import org.metadatacenter.cadsr.ingestor.category.CedarCategory;
-import org.metadatacenter.cadsr.ingestor.cde.CdeSummary;
 import org.metadatacenter.cadsr.ingestor.util.Constants.CedarServer;
 import org.metadatacenter.cadsr.ingestor.util.StubCedar.Reply;
 import org.metadatacenter.cadsr.ingestor.util.StubCedar.Request;
@@ -16,23 +15,14 @@ import org.metadatacenter.cadsr.ingestor.util.StubCedar.Request;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * The calls the tools make to CEDAR on the caDSR administrator's behalf: reading and changing the category tree,
- * creating CDEs as fields and attaching them to categories, finding a CDE a form names, loading the value-sets
- * ontology, and creating a template from a form. Each request must carry the API key and a UTF-8 body, and each
- * refusal must reach the operator with the server's explanation.
- */
 @Tag("integration")
 class CedarServicesTest {
 
@@ -104,7 +94,7 @@ class CedarServicesTest {
   }
 
   @Test
-  void theCategoryTreeIsReadAsCategoriesAndAsIdentifiers() throws Exception {
+  void theCategoryTreeNamesItsParents() throws Exception {
     cedar.answer("GET", "/resource/categories/tree", 200, """
         {"@id": "root", "schema:identifier": "ROOT", "schema:name": "Root", "children": [
           {"@id": "cedar-cadsr", "schema:identifier": "CADSR-CATEGORY-ID", "schema:name": "caDSR",
@@ -113,61 +103,9 @@ class CedarServicesTest {
     CedarCategory tree = CedarServices.getCedarCategoryTree(CedarServer.LOCAL, KEY);
     assertEquals("cedar-cadsr", only(tree.getChildren()).getCedarId());
     assertEquals("root", only(tree.getChildren()).getParentCategoryCedarId());
-    assertEquals(Map.of("ROOT", "root", "CADSR-CATEGORY-ID", "cedar-cadsr"),
-        CedarServices.getCategoryUniqueIdsToCedarCategoryIdsMap(CedarServer.LOCAL, KEY));
 
     cedar.answer("GET", "/resource/categories/tree", 500, "{\"message\": \"down\"}");
     assertThrows(RuntimeException.class, () -> CedarServices.getCedarCategoryTree(CedarServer.LOCAL, KEY));
-  }
-
-  /**
-   * A CDE is created as a field in the CDE folder, with the hash the updater compares sent as a header. The
-   * category identifiers the field map carries are not part of the CEDAR model and stay out of the body.
-   */
-  @Test
-  void aCdeIsCreatedWithItsHashAndWithoutItsCategories() throws Exception {
-    cedar.answer("POST", "/resource/template-fields", 201, "{\"@id\": \"cedar-field\"}");
-    Map<String, Object> cde = cdeMap("2188100", "1.0.0");
-    cde.put("schema:name", "Temperature °C");
-    cde.put(Constants.CDE_CATEGORY_IDS_FIELD, List.of("CADSR-CATEGORY-ID/x"));
-
-    assertEquals("cedar-field", CedarServices.createCde(cde, "hash-1", FOLDER, CedarServer.LOCAL, KEY));
-
-    Request post = only(cedar.requests("POST", "/resource/template-fields"));
-    assertEquals("folder_id=folders%2F0f2a3b4c-1111-2222-3333-444455556666", post.query());
-    assertEquals("hash-1", post.sourceHash());
-    assertFalse(read(post).has(Constants.CDE_CATEGORY_IDS_FIELD));
-    assertEquals("Temperature °C", read(post).get("schema:name").asText());
-
-    cedar.answer("POST", "/resource/template-fields", 400, "{\"message\": \"invalid field\"}");
-    assertNull(CedarServices.createCde(cdeMap("2188100", "1.0.0"), "hash-1", FOLDER, CedarServer.LOCAL, KEY),
-        "a refused CDE is logged and skipped, and the run goes on");
-  }
-
-  /** The updater reads every CDE in the folder, a page of a hundred at a time, until it has the total. */
-  @Test
-  void theCdesInTheFolderAreReadPageByPage() throws Exception {
-    cedar.answer("GET", "/resource/folders/", request -> {
-      int offset = Integer.parseInt(request.query().replaceAll(".*offset=(\\d+).*", "$1"));
-      int count = offset == 0 ? 100 : 20;
-      StringBuilder resources = new StringBuilder();
-      for (int i = 0; i < count; i++) {
-        resources.append(i == 0 ? "" : ",").append("{\"@id\": \"f").append(offset + i)
-            .append("\", \"schema:identifier\": \"").append(offset + i).append("\", \"pav:version\": \"1.0.0\",")
-            .append(" \"sourceHash\": \"h\", \"categories\": [\"c\"]}");
-      }
-      return new Reply(200, "{\"totalCount\": 120, \"resources\": [" + resources + "]}");
-    });
-
-    List<CdeSummary> summaries = CedarServices.findCdeSummariesInFolder(FOLDER,
-        List.of("schema:identifier", "pav:version", "sourceHash"), true, CedarServer.LOCAL, KEY);
-
-    assertEquals(120, summaries.size());
-    assertEquals("f119", summaries.get(119).getCedarId());
-    assertEquals(List.of("c"), summaries.get(0).getCategoryCedarIds());
-    List<Request> reads = cedar.requests("GET", "/resource/folders/0f2a3b4c-1111-2222-3333-444455556666/contents-extract");
-    assertEquals(2, reads.size());
-    assertTrue(reads.get(1).query().endsWith("&offset=100&limit=100"), reads.get(1).query());
   }
 
   /**
@@ -218,61 +156,6 @@ class CedarServicesTest {
     assertThrows(InternalError.class, () -> CedarServices.getFieldReport(field, CedarServer.LOCAL, KEY));
   }
 
-  @Test
-  void aCdeIsAttachedToEveryCategoryInOneCall() throws Exception {
-    cedar.answer("POST", "/resource/command/attach-categories", 200, "{}");
-
-    CedarServices.attachCdeToCategories("cedar-field", List.of("c1", "c2"), false, CedarServer.LOCAL, KEY);
-
-    JsonNode body = read(only(cedar.requests("POST", "/resource/command/attach-categories")));
-    assertEquals("cedar-field", body.get("artifactId").asText());
-    assertEquals(List.of("c1", "c2"), List.of(body.get("categoryIds").get(0).asText(), body.get("categoryIds").get(1).asText()));
-    assertThrows(IllegalArgumentException.class,
-        () -> CedarServices.attachCdeToCategories("cedar-field", List.of(), false, CedarServer.LOCAL, KEY));
-    cedar.answer("POST", "/resource/command/attach-categories", 404, "{\"message\": \"no such category\"}");
-    assertThrows(RuntimeException.class,
-        () -> CedarServices.attachCdeToCategories("cedar-field", List.of("c9"), true, CedarServer.LOCAL, KEY));
-  }
-
-  @Test
-  void theValueSetsOntologyIsLoadedAndItsStatusRead() throws Exception {
-    cedar.answer("POST", "/resource/command/load-valuesets-ontology", 202, "{\"jobId\": \"import-1\"}")
-        .answer("GET", "/resource/jobs/import-1", 200, "{\"importStatus\": \"COMPLETE\"}");
-
-    assertEquals("import-1", CedarServices.loadValueSetsOntology(CedarServer.LOCAL, KEY));
-    assertEquals("COMPLETE", CedarServices.loadValueSetsOntologyStatus("import-1", CedarServer.LOCAL, KEY));
-
-    cedar.answer("POST", "/resource/command/load-valuesets-ontology", 500, "{}")
-        .answer("GET", "/resource/jobs/import-1", 500, "{}");
-    assertThrows(InternalError.class, () -> CedarServices.loadValueSetsOntology(CedarServer.LOCAL, KEY));
-    assertThrows(InternalError.class,
-        () -> CedarServices.loadValueSetsOntologyStatus("import-1", CedarServer.LOCAL, KEY));
-  }
-
-  /** The values of a CDE's value set are read a page at a time through the terminology server. */
-  @Test
-  void aValueSetIsSearchedThroughTheTerminologyServer() throws Exception {
-    cedar.answer("POST", "/terminology/bioportal/integrated-search", 200,
-        "{\"collection\": [{\"notation\": \"Y\"}], \"totalCount\": 1}");
-    Map<String, Object> constraints = Map.of("valueSets", List.of(Map.of("uri", "https://cadsr.example/VD1")));
-
-    Map<String, Object> result = CedarServices.integratedSearch(constraints, 50, 50, CedarServer.LOCAL, KEY);
-
-    assertEquals(List.of(Map.of("notation", "Y")), result.get("collection"));
-    JsonNode body = read(only(cedar.requests("POST", "/terminology/bioportal/integrated-search")));
-    assertEquals(50, body.get("offset").asInt());
-    assertEquals(50, body.get("limit").asInt());
-    assertFalse(body.has("page"));
-    assertFalse(body.has("pageSize"));
-    assertFalse(body.has("parameterObject"));
-    assertEquals("https://cadsr.example/VD1",
-        body.get("valueConstraints").get("valueSets").get(0).get("uri").asText());
-
-    cedar.answer("POST", "/terminology/bioportal/integrated-search", 502, "{}");
-    assertThrows(RuntimeException.class,
-        () -> CedarServices.integratedSearch(constraints, 0, 50, CedarServer.LOCAL, KEY));
-  }
-
   /** The impex server creates the template it translated from a form in the folder the user chose. */
   @Test
   void aTemplateIsCreatedInTheChosenFolder() throws Exception {
@@ -292,14 +175,6 @@ class CedarServicesTest {
 
   private static CategoryTreeNode node(String uniqueId, String name, List<CategoryTreeNode> children) {
     return new CategoryTreeNode(uniqueId, null, name, name + " description", children, "parent", "1");
-  }
-
-  private static Map<String, Object> cdeMap(String publicId, String version) {
-    Map<String, Object> cde = new HashMap<>();
-    cde.put("schema:identifier", publicId);
-    cde.put("pav:version", version);
-    cde.put("schema:name", "CDE " + publicId);
-    return cde;
   }
 
   private static JsonNode read(Request request) {

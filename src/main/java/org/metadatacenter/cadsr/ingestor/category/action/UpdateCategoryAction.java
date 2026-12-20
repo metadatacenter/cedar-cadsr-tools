@@ -3,12 +3,8 @@ package org.metadatacenter.cadsr.ingestor.category.action;
 import org.metadatacenter.cadsr.ingestor.category.CategoryTreeNode;
 import org.metadatacenter.cadsr.ingestor.util.CedarServices;
 import org.metadatacenter.cadsr.ingestor.util.Constants.CedarServer;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 public class UpdateCategoryAction implements CategoryAction {
-
-  private static final Logger logger = LoggerFactory.getLogger(UpdateCategoryAction.class);
 
   private String categoryCedarId;
   private CategoryTreeNode category;

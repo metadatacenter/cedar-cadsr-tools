@@ -1,23 +1,15 @@
 package org.metadatacenter.cadsr.ingestor.form;
 
-import com.google.common.collect.Lists;
-import com.google.common.collect.Maps;
 import org.metadatacenter.cadsr.form.schema.Form;
+import org.metadatacenter.cadsr.ingestor.direct.model.Versions;
 import org.metadatacenter.cadsr.ingestor.cde.CadsrStatus;
 import org.metadatacenter.cadsr.ingestor.form.handler.TemplateFieldsHandler;
 import org.metadatacenter.cadsr.ingestor.form.handler.TemplateHeaderAndFooterHandler;
-import org.metadatacenter.cadsr.ingestor.util.CdeUtil;
-import org.metadatacenter.cadsr.ingestor.util.CedarServerUtil;
 import org.metadatacenter.cadsr.ingestor.util.Constants;
 import org.metadatacenter.cadsr.ingestor.util.GeneralUtil;
-import org.metadatacenter.config.CedarConfig;
-import org.metadatacenter.config.environment.CedarEnvironmentVariableProvider;
 import org.metadatacenter.model.BiboStatus;
 import org.metadatacenter.model.ModelNodeNames;
 import org.metadatacenter.model.ModelNodeValues;
-import org.metadatacenter.model.SystemComponent;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.*;
@@ -26,23 +18,8 @@ import static org.metadatacenter.cadsr.ingestor.util.Constants.*;
 
 public class FormParser {
 
-  private static final Logger logger = LoggerFactory.getLogger(FormParser.class);
-  private static CedarConfig cedarConfig;
-  private static CedarServer cedarServer;
-  private static String apiKey;
-
-  static {
-    SystemComponent systemComponent = SystemComponent.CADSR_TOOL;
-    Map<String, String> environment = CedarEnvironmentVariableProvider.getFor(systemComponent);
-    cedarConfig = CedarConfig.getInstance(environment);
-    cedarServer = CedarServerUtil.toCedarServerFromHostName(cedarConfig.getHost());
-    // An alternative to using the apiKey of the caDSR user, which has more privileges than needed for template
-    // ingestion, would be to read the user's api from the request and use a constructor new FormParser(String apiKey).
-    apiKey = cedarConfig.getCaDSRAdminUserConfig().getApiKey();
-  }
-
-  public static void parseForm(Form form, final Map<String, Object> templateMap, String reportId) throws IOException {
-
+  public static void parseForm(Form form, Map<String, Object> templateMap, String reportId,
+                               CedarServer cedarServer, String apiKey) throws IOException {
     FormParseReporter.getInstance().addMessage(reportId,"Form publicId: " + form.getPublicID());
     FormParseReporter.getInstance().addMessage(reportId,"Form name: " + form.getLongName());
     FormParseReporter.getInstance().addMessage(reportId,"Form version: " + form.getVersion());
@@ -107,7 +84,7 @@ public class FormParser {
 
   private static void setTemplateVersion(final Map<String, Object> templateMap, String versionContent) {
     if (versionContent != null) {
-      templateMap.put(ModelNodeNames.PAV_VERSION, CdeUtil.reformatVersioningNumber(versionContent));
+      templateMap.put(ModelNodeNames.PAV_VERSION, Versions.cdeFieldVersion(versionContent));
     }
   }
 
@@ -136,7 +113,7 @@ public class FormParser {
 
   // Target: @context
   private static Map<String, Object> setDefaultContext() {
-    Map<String, Object> context = Maps.newHashMap();
+    Map<String, Object> context = new HashMap<>();
     context.put(ModelNodeNames.XSD, ModelNodeValues.XSD_IRI);
     context.put(ModelNodeNames.PAV, ModelNodeValues.PAV_IRI);
     context.put(ModelNodeNames.OSLC, ModelNodeValues.OSLC_IRI);
@@ -153,31 +130,31 @@ public class FormParser {
 
   // Targets: pav:createdBy, oslc:modifiedBy
   private static Map<String, Object> setAtTypeId() {
-    Map<String, Object> typeId = Maps.newHashMap();
+    Map<String, Object> typeId = new HashMap<>();
     typeId.put(ModelNodeNames.JSON_LD_TYPE, ModelNodeValues.LD_ID);
     return typeId;
   }
 
   // Targets: schema:name, schema:description
   private static Map<String, Object> setAtTypeString() {
-    Map<String, Object> typeString = Maps.newHashMap();
+    Map<String, Object> typeString = new HashMap<>();
     typeString.put(ModelNodeNames.JSON_LD_TYPE, ModelNodeValues.XSD_STRING);
     return typeString;
   }
 
   // Targets: pav:createdOn, pav:lastUpdatedOn
   private static Map<String, Object> setAtTypeDateTime() {
-    Map<String, Object> typeDateTime = Maps.newHashMap();
+    Map<String, Object> typeDateTime = new HashMap<>();
     typeDateTime.put(ModelNodeNames.JSON_LD_TYPE, ModelNodeValues.XSD_DATETIME);
     return typeDateTime;
   }
 
   // Target: _ui
   private static Object setDefaultUi() {
-    Map<String, Object> ui = Maps.newHashMap();
+    Map<String, Object> ui = new HashMap<>();
     ui.put(ModelNodeNames.UI_ORDER, new ArrayList());
-    ui.put(ModelNodeNames.UI_PROPERTY_LABELS, Maps.newHashMap());
-    ui.put(ModelNodeNames.UI_PROPERTY_DESCRIPTIONS, Maps.newHashMap());
+    ui.put(ModelNodeNames.UI_PROPERTY_LABELS, new HashMap<>());
+    ui.put(ModelNodeNames.UI_PROPERTY_DESCRIPTIONS, new HashMap<>());
     return ui;
   }
 
@@ -196,7 +173,7 @@ public class FormParser {
 
   // Target: properties
   private static Object setDefaultProperties() {
-    Map<String, Object> properties = Maps.newHashMap();
+    Map<String, Object> properties = new HashMap<>();
     properties.put(ModelNodeNames.JSON_LD_CONTEXT, setDefaultPropertiesContext());
     properties.put(ModelNodeNames.JSON_LD_ID, setUriStringOrNull()); // We allow null because @id is set by the server
     properties.put(ModelNodeNames.JSON_LD_TYPE, setOneOfStringOrArray());
@@ -213,7 +190,7 @@ public class FormParser {
 
   // Target: properties.@context
   private static Object setDefaultPropertiesContext() {
-    Map<String, Object> contextProperty = Maps.newHashMap();
+    Map<String, Object> contextProperty = new HashMap<>();
     contextProperty.put(ModelNodeNames.JSON_SCHEMA_TYPE, ModelNodeValues.OBJECT);
     contextProperty.put(ModelNodeNames.JSON_SCHEMA_PROPERTIES, setDefaultPropertiesContextProperties());
     contextProperty.put(ModelNodeNames.JSON_SCHEMA_REQUIRED, setDefaultPropertiesContextRequired());
@@ -223,7 +200,7 @@ public class FormParser {
 
   // Target: properties.@context.properties
   private static Object setDefaultPropertiesContextProperties() {
-    Map<String, Object> contextProperties = Maps.newHashMap();
+    Map<String, Object> contextProperties = new HashMap<>();
     contextProperties.put(ModelNodeNames.RDFS, setDefaultPropertiesContextPropertiesUri(ModelNodeValues.RDFS_IRI));
     contextProperties.put(ModelNodeNames.XSD, setDefaultPropertiesContextPropertiesUri(ModelNodeValues.XSD_IRI));
     contextProperties.put(ModelNodeNames.PAV, setDefaultPropertiesContextPropertiesUri(ModelNodeValues.PAV_IRI));
@@ -268,7 +245,7 @@ public class FormParser {
   // - properties.@context.properties.oslc
   // - properties.@context.properties.skos
   private static Object setDefaultPropertiesContextPropertiesUri(String uri) {
-    Map<String, Object> content = Maps.newHashMap();
+    Map<String, Object> content = new HashMap<>();
     content.put(ModelNodeNames.JSON_SCHEMA_TYPE, ModelNodeValues.STRING);
     content.put(ModelNodeNames.JSON_SCHEMA_FORMAT, ModelNodeValues.URI);
     content.put(ModelNodeNames.JSON_SCHEMA_ENUM, Collections.singletonList(uri));
@@ -288,16 +265,16 @@ public class FormParser {
   // - properties.@context.properties.skos:notation
   private static Object setDefaultPropertiesContextPropertiesAtTypeObject(String type) {
     // Target: X.properties.@type
-    Map<String, Object> contentPropertiesAtType = Maps.newHashMap();
+    Map<String, Object> contentPropertiesAtType = new HashMap<>();
     contentPropertiesAtType.put(ModelNodeNames.JSON_SCHEMA_TYPE, ModelNodeValues.STRING);
     contentPropertiesAtType.put(ModelNodeNames.JSON_SCHEMA_ENUM, Collections.singletonList(type));
 
     // Target: X.properties
-    Map<String, Object> contentProperties = Maps.newHashMap();
+    Map<String, Object> contentProperties = new HashMap<>();
     contentProperties.put(ModelNodeNames.JSON_LD_TYPE, contentPropertiesAtType);
 
     // Target: X
-    Map<String, Object> content = Maps.newHashMap();
+    Map<String, Object> content = new HashMap<>();
     content.put(ModelNodeNames.JSON_SCHEMA_TYPE, ModelNodeValues.OBJECT);
     content.put(ModelNodeNames.JSON_SCHEMA_PROPERTIES, contentProperties);
 
@@ -305,35 +282,35 @@ public class FormParser {
   }
 
   private static Map<String, Object> setString() {
-    Map<String, Object> str = Maps.newHashMap();
+    Map<String, Object> str = new HashMap<>();
     str.put(ModelNodeNames.JSON_SCHEMA_TYPE, ModelNodeValues.STRING);
     return str;
   }
 
   private static Map<String, Object> setUriString() {
-    Map<String, Object> uriString = Maps.newHashMap();
+    Map<String, Object> uriString = new HashMap<>();
     uriString.put(ModelNodeNames.JSON_SCHEMA_TYPE, ModelNodeValues.STRING);
     uriString.put(ModelNodeNames.JSON_SCHEMA_FORMAT, ModelNodeValues.URI);
     return uriString;
   }
 
   private static Map<String, Object> setStringMinLength() {
-    Map<String, Object> stringMinLength = Maps.newHashMap();
+    Map<String, Object> stringMinLength = new HashMap<>();
     stringMinLength.put(ModelNodeNames.JSON_SCHEMA_TYPE, ModelNodeValues.STRING);
     stringMinLength.put(ModelNodeNames.JSON_SCHEMA_MIN_LENGTH, 1);
     return stringMinLength;
   }
 
   private static Map<String, Object> setUriStringOrNull() {
-    Map<String, Object> uriString = Maps.newHashMap();
+    Map<String, Object> uriString = new HashMap<>();
     uriString.put(ModelNodeNames.JSON_SCHEMA_TYPE, List.of(ModelNodeValues.STRING, ModelNodeValues.NULL));
     uriString.put(ModelNodeNames.JSON_SCHEMA_FORMAT, ModelNodeValues.URI);
     return uriString;
   }
 
   private static Map<String, Object> setOneOfStringOrArray() {
-    Map<String, Object> oneOf = Maps.newHashMap();
-    List<Map<String, Object>> listOfStringAndArray = Lists.newArrayList();
+    Map<String, Object> oneOf = new HashMap<>();
+    List<Map<String, Object>> listOfStringAndArray = new ArrayList<>();
     listOfStringAndArray.add(setUriString());
     listOfStringAndArray.add(setUriStringArray());
     oneOf.put(ModelNodeNames.JSON_SCHEMA_ONE_OF, listOfStringAndArray);
@@ -341,7 +318,7 @@ public class FormParser {
   }
 
   private static Map<String, Object> setUriStringArray() {
-    Map<String, Object> uriStringArray = Maps.newHashMap();
+    Map<String, Object> uriStringArray = new HashMap<>();
     uriStringArray.put(ModelNodeNames.JSON_SCHEMA_TYPE, ModelNodeValues.ARRAY);
     uriStringArray.put(ModelNodeNames.JSON_SCHEMA_MIN_ITEMS, 1);
     uriStringArray.put(ModelNodeNames.JSON_SCHEMA_ITEMS, setUriString());
@@ -350,7 +327,7 @@ public class FormParser {
   }
 
   private static Map<String, Object> setDateTimeStringOrNull() { // We allow null because the value is set by the server
-    Map<String, Object> uriString = Maps.newHashMap();
+    Map<String, Object> uriString = new HashMap<>();
     uriString.put(ModelNodeNames.JSON_SCHEMA_TYPE, List.of(ModelNodeValues.STRING, ModelNodeValues.NULL));
     uriString.put(ModelNodeNames.JSON_SCHEMA_FORMAT, ModelNodeValues.DATE_TIME);
     return uriString;
