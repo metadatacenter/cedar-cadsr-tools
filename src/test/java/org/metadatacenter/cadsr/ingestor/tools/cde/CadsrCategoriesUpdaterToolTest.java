@@ -30,9 +30,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -58,9 +60,14 @@ class CadsrCategoriesUpdaterToolTest {
   private static final String PRO = NCI_STANDARDS + "/5675693_V1";
   private static final String MSAS = PRO + "/5840828_V1";
 
+  /** CEDAR changes or deletes a category only for a request that says which revision it means. */
+  private static final Reply REVISION_REQUIRED = new Reply(428, "{\"message\": \"If-Match is required\"}");
+
   private StubCedar cedar;
   /** CEDAR's categories, by CEDAR identifier, as the run leaves them. */
   private final Map<String, ObjectNode> categories = new LinkedHashMap<>();
+  /** The CEDAR identifiers of the categories that some artifact carries, which CEDAR refuses to delete. */
+  private final Set<String> onArtifacts = new HashSet<>();
 
   @BeforeEach
   void startCedar() throws Exception {
@@ -140,6 +147,42 @@ class CadsrCategoriesUpdaterToolTest {
     assertEquals(List.of("root", "cedar-cadsr"), List.copyOf(categories.keySet()));
   }
 
+  /** CEDAR refuses to delete a category that has children, so a branch that caDSR dropped goes from its leaves up. */
+  @Test
+  void aBranchThatCaDsrDroppedIsDeletedFromItsLeavesUp(@TempDir Path dir) throws Exception {
+    category("cedar-gone-scheme", GONE + "/1_V1", "Gone scheme", "cedar-gone");
+    category("cedar-gone-item", GONE + "/1_V1/2_V1", "Gone item", "cedar-gone-scheme");
+    category("cedar-gone-item-2", GONE + "/1_V1/3_V1", "Gone item 2", "cedar-gone-scheme");
+    category("cedar-gone-sub", GONE + "/1_V1/2_V1/4_V1", "Gone sub-item", "cedar-gone-item");
+
+    update(dir);
+
+    assertTrue(categories.keySet().stream().noneMatch(cedarId -> cedarId.startsWith("cedar-gone")), categories::toString);
+    assertEquals(5, cedar.requests("DELETE", "/resource/categories/").size(), "each is deleted once");
+  }
+
+  /** A category that caDSR dropped stays while an artifact carries it, with those above it, and the run goes on. */
+  @Test
+  void aDroppedCategoryThatArtifactsCarryIsKept(@TempDir Path dir) throws Exception {
+    category("cedar-gone-used", GONE + "/1_V1", "Gone, in use", "cedar-gone");
+    category("cedar-gone-unused", GONE + "/2_V1", "Gone, not in use", "cedar-gone");
+    onArtifacts.add("cedar-gone-used");
+
+    update(dir);
+
+    assertTrue(categories.containsKey("cedar-gone-used"));
+    assertTrue(categories.containsKey("cedar-gone"), "it is above one that stays");
+    assertFalse(categories.containsKey("cedar-gone-unused"));
+    assertEquals(cedarId(NCIA), parentOf(RIDER), "the new categories are still created");
+  }
+
+  private void update(Path dir) throws Exception {
+    Path archive = zip(dir.resolve("categories.zip"), "categories.xml", classificationsXml());
+    CadsrCategoriesUpdaterTool.main(new String[]{"-k", KEY, "-f",
+        "https://repo.metadatacenter.orgx/folders/" + FOLDER_UUID, "-s", "local", "-t", "-G", archive.toString(),
+        "-x", dir.resolve("execution").toString()});
+  }
+
   private void category(String cedarId, String identifier, String name, String parent) {
     ObjectNode node = JSON.createObjectNode();
     node.put("@id", cedarId);
@@ -160,13 +203,24 @@ class CadsrCategoriesUpdaterToolTest {
       return new Reply(201, "{\"@id\": \"" + cedarId + "\"}");
     });
     cedar.answer("PUT", "/resource/categories/", request -> {
+      if (request.ifMatch() == null) {
+        return REVISION_REQUIRED;
+      }
       ObjectNode category = categories.get(idInPath(request));
       category.put("schema:name", read(request).get("schema:name").asText());
       category.put("schema:description", read(request).get("schema:description").asText());
       return new Reply(200, category.toString());
     });
     cedar.answer("DELETE", "/resource/categories/", request -> {
-      categories.remove(idInPath(request));
+      if (request.ifMatch() == null) {
+        return REVISION_REQUIRED;
+      }
+      String cedarId = idInPath(request);
+      if (onArtifacts.contains(cedarId) || categories.values().stream()
+          .anyMatch(category -> cedarId.equals(category.path("parentCategoryId").asText(null)))) {
+        return new Reply(409, "{\"message\": \"Categories with children or attached artifacts can not be deleted\"}");
+      }
+      categories.remove(cedarId);
       return new Reply(204, null);
     });
   }
@@ -184,7 +238,7 @@ class CadsrCategoriesUpdaterToolTest {
 
   private String cedarId(String identifier) {
     for (ObjectNode category : categories.values()) {
-      if (category.get("schema:identifier").asText().equals(identifier)) {
+      if (identifier.equals(category.get("schema:identifier").asText(null))) {
         return category.get("@id").asText();
       }
     }

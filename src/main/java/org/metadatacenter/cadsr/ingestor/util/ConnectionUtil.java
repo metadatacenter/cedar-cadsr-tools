@@ -45,6 +45,17 @@ public class ConnectionUtil {
     }
   }
 
+  /**
+   * A connection that changes or deletes what is at the endpoint. CEDAR refuses one that does not say which revision
+   * it means. caDSR decides what its own categories hold, so this means whichever revision is current.
+   */
+  public static HttpURLConnection createAndOpenOverwritingConnection(String requestMethod, String endpoint,
+                                                                     String apiKey) throws IOException {
+    HttpURLConnection conn = createAndOpenConnection(requestMethod, endpoint, apiKey);
+    conn.setRequestProperty("If-Match", "*");
+    return conn;
+  }
+
   /** The body of an unsuccessful response, which the server sends on the error stream, or "" when it sent none. */
   public static String readErrorMessage(HttpURLConnection conn) {
     InputStream error = conn.getErrorStream();

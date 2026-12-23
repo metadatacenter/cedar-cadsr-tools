@@ -177,13 +177,14 @@ public class CategoryUtil {
 
   public static Map<String, CategorySummary> generateExistingCategoriesMap(CedarServer server,
                                                                            String apiKey) throws IOException {
-    Map<String, CategorySummary> existingCategoriesMap = new HashMap<>();
+    // In the order of the tree, each category before those under it.
+    Map<String, CategorySummary> existingCategoriesMap = new LinkedHashMap<>();
     CedarCategory currentCedarCategoryTree = CedarServices.getCedarCategoryTree(server, apiKey);
     return addCdeCategoriesToMap(currentCedarCategoryTree.getChildren(), existingCategoriesMap);
   }
 
   public static Map<String, CategorySummary> extractCdeCategoriesMap(Map<String, CategorySummary> allCategories) {
-    Map<String, CategorySummary> cdeCategories = new HashMap<>();
+    Map<String, CategorySummary> cdeCategories = new LinkedHashMap<>();
     for (String categoryUniqueId : allCategories.keySet()) {
       // Ignore the root NCI caDSR category
       if (categoryUniqueId.startsWith(CADSR_CATEGORY_SCHEMA_ORG_ID) &&
@@ -214,6 +215,16 @@ public class CategoryUtil {
   }
 
   /**
+   * The categories of a map in tree order, each after those under it. CEDAR refuses to delete a category that has
+   * children, so this is the order to delete them in.
+   */
+  public static List<CategorySummary> childrenFirst(Map<String, CategorySummary> categories) {
+    List<CategorySummary> childrenFirst = new ArrayList<>(categories.values());
+    Collections.reverse(childrenFirst);
+    return childrenFirst;
+  }
+
+  /**
    * Deletes caDSR descendants, preserving the CEDAR and caDSR roots.
    */
   public static void deleteAllNciCadsrCategories(CedarServer cedarEnvironment, String apiKey) throws IOException {
@@ -221,7 +232,7 @@ public class CategoryUtil {
         Collections.unmodifiableMap(CategoryUtil.generateExistingCategoriesMap(cedarEnvironment, apiKey));
     // Keep only the CDE categories (ignoring the top-level CDE category)
     Map<String, CategorySummary> existingCdeCategoriesMap = CategoryUtil.extractCdeCategoriesMap(allCategoriesMap);
-    for (CategorySummary categorySummary : existingCdeCategoriesMap.values()) {
+    for (CategorySummary categorySummary : childrenFirst(existingCdeCategoriesMap)) {
       CedarServices.deleteCategory(categorySummary.getCedarId(), cedarEnvironment, apiKey);
     }
   }

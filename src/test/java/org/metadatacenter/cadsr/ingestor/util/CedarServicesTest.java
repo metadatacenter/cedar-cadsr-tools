@@ -83,7 +83,8 @@ class CedarServicesTest {
     JsonNode update = read(only(cedar.requests("PUT", path)));
     assertEquals("Renamed", update.get("schema:name").asText());
     assertEquals("ctx", update.get("schema:identifier").asText());
-    assertEquals(1, cedar.requests("DELETE", path).size());
+    assertEquals("*", only(cedar.requests("PUT", path)).ifMatch(), "CEDAR refuses a change that names no revision");
+    assertEquals("*", only(cedar.requests("DELETE", path)).ifMatch());
 
     cedar.answer("DELETE", path, 404, "{\"message\": \"no such category\"}");
     InternalError refusal = assertThrows(InternalError.class, () -> CedarServices.deleteCategory(id, CedarServer.LOCAL, KEY));

@@ -24,7 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -94,7 +94,7 @@ public class CadsrCategoriesUpdaterTool {
     List<CreateCategoryAction> createCategoryActions = new ArrayList<>();
     List<UpdateCategoryAction> updateCategoryActions = new ArrayList<>();
     List<DeleteCategoryAction> deleteCategoryActions = new ArrayList<>();
-    Map<String, CategorySummary> categoriesToDeleteMap = new HashMap<>(existingCdeCategoriesMap);
+    Map<String, CategorySummary> categoriesToDeleteMap = new LinkedHashMap<>(existingCdeCategoriesMap);
     for (Category newCategory : newCategories) {
       if (existingCdeCategoriesMap.containsKey(newCategory.getUniqueId())) {
         String existingCategoryCedarId = existingCdeCategoriesMap.get(newCategory.getUniqueId()).getCedarId();
@@ -122,7 +122,7 @@ public class CadsrCategoriesUpdaterTool {
     }
 
     // The remaining categories in the map are not part of the new caDSR file. We'll delete them from CEDAR.
-    for (CategorySummary categorySummary : categoriesToDeleteMap.values()) {
+    for (CategorySummary categorySummary : CategoryUtil.childrenFirst(categoriesToDeleteMap)) {
       deleteCategoryActions.add(new DeleteCategoryAction(categorySummary.getCedarId()));
     }
 

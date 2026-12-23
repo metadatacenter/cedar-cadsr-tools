@@ -112,11 +112,20 @@ public class CedarServices {
 
   /*** Category Services ***/
 
+  /**
+   * Deletes a category, unless it has children or an artifact carries it. CEDAR refuses to delete such a category, so
+   * it is kept.
+   */
   public static void deleteCategory(String categoryCedarId, CedarServer targetEnvironment, String apiKey) throws IOException {
     String endpoint = CedarServerUtil.getCategoryRestEndpoint(categoryCedarId, targetEnvironment);
-    HttpURLConnection connection = ConnectionUtil.createAndOpenConnection("DELETE", endpoint, apiKey);
+    HttpURLConnection connection = ConnectionUtil.createAndOpenOverwritingConnection("DELETE", endpoint, apiKey);
     int responseCode = connection.getResponseCode();
-    if (responseCode != HttpURLConnection.HTTP_NO_CONTENT) {
+    if (responseCode == HttpURLConnection.HTTP_CONFLICT) {
+      logger.warn("Category kept, because it is in use. CEDAR @id: " + categoryCedarId + ": " +
+          ConnectionUtil.readErrorMessage(connection));
+      CategoryStats.getInstance().numberOfCategoriesKept++;
+    }
+    else if (responseCode != HttpURLConnection.HTTP_NO_CONTENT) {
       String message = "Error deleting category (" + categoryCedarId + "): " +
           ConnectionUtil.readErrorMessage(connection);
       logger.error(message);
@@ -212,7 +221,7 @@ public class CedarServices {
     try {
       String payload = objectMapper.writeValueAsString(categoryFieldsMap);
       String url = CedarServerUtil.getCategoryRestEndpoint(categoryCedarId, server);
-      conn = ConnectionUtil.createAndOpenConnection("PUT", url, apiKey);
+      conn = ConnectionUtil.createAndOpenOverwritingConnection("PUT", url, apiKey);
       OutputStream os = conn.getOutputStream();
       os.write(payload.getBytes(StandardCharsets.UTF_8));
       os.flush();

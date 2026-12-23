@@ -16,6 +16,8 @@ public class CategoryStats {
   public int numberOfCategoriesUpdated;
   public int numberOfCategoriesToBeDeleted;
   public int numberOfCategoriesDeleted;
+  /** Categories that CEDAR refused to delete, because they have children or an artifact carries them. */
+  public int numberOfCategoriesKept;
   public Set<String> idsOfCategoriesNotFoundInSource;
 
   private static CategoryStats singleInstance = null;
@@ -29,6 +31,7 @@ public class CategoryStats {
     numberOfCategoriesUpdated = 0;
     numberOfCategoriesToBeDeleted = 0;
     numberOfCategoriesDeleted = 0;
+    numberOfCategoriesKept = 0;
     idsOfCategoriesNotFoundInSource = new HashSet<>();
   }
 
