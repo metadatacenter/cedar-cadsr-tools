@@ -192,7 +192,7 @@ class CollisionRebindingTest {
     FakeCedar cedar = cedar();
     ObjectNode legacyRules = F.objectNode().put("requiredValue", false).put("multipleChoice", false);
     legacyRules.putArray("valueSets").addObject().put("vsCollection", "CADSR-VS").put("numTerms", 3)
-        .put("uri", "https://legacy.example.org/VD8900001v1");
+        .put("uri", "https://cadsr.nci.nih.gov/metadata/CADSR-VS/VD8900001v1");
     String published = cedar.seedLegacyField(FIELDS, "7900011", "1.0.0", "bibo:published", legacyRules, "@id");
     String draft = cedar.seedLegacyField(FIELDS, "7900012", "1.0.0", "bibo:draft", legacyRules.deepCopy(), "@id");
     ObjectNode publishedBefore = cedar.field(published).deepCopy();
