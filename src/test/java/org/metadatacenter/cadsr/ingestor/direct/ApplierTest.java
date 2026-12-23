@@ -212,7 +212,7 @@ class ApplierTest {
     FakeCedar cedar = cedar();
     ObjectNode legacyRules = F.objectNode().put("requiredValue", false).put("multipleChoice", false);
     legacyRules.putArray("valueSets").addObject().put("vsCollection", "CADSR-VS").put("numTerms", 3)
-        .put("uri", "https://legacy.example.org/VD8500001v1");
+        .put("uri", "https://cadsr.nci.nih.gov/metadata/CADSR-VS/VD8500001v1");
     String legacyId = cedar.seedLegacyField(FIELDS, "7500051", "1.0.0", "bibo:published", legacyRules, "@id");
     ObjectNode before = cedar.field(legacyId).deepCopy();
     String xml = Synthetic.export(Synthetic.cde("7500051", "1").domain(smoking("1")).xml());
