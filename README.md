@@ -27,7 +27,8 @@ fields while migrating them.
 ## Update categories
 
 The separate category updater maintains the existing caDSR classification tree.
-It can change or delete categories. A category that caDSR no longer lists stays while it has children or an artifact
+It can change or delete categories. It leaves every category outside the caDSR tree
+alone. A category that caDSR no longer lists stays while it has children or an artifact
 carries it, and the log identifies it. Check the target and the classification export
 before running it. The Maven execution name is retained for category-only scripts.
 

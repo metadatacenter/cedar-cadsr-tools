@@ -147,6 +147,30 @@ class CadsrCategoriesUpdaterToolTest {
     assertEquals(List.of("root", "cedar-cadsr"), List.copyOf(categories.keySet()));
   }
 
+  /**
+   * People's own categories share the tree with caDSR's and carry no caDSR identifier. The run leaves them alone,
+   * and finds caDSR's root wherever it is, one of them included.
+   */
+  @Test
+  void categoriesThatAreNotCaDsrsAreLeftAlone(@TempDir Path dir) throws Exception {
+    category("cedar-cdes", null, "CDEs", "root");
+    category("cedar-cadsr", CADSR_CATEGORY_SCHEMA_ORG_ID, "NCI caDSR", "cedar-cdes");
+    category("cedar-lab", null, "Example Lab", "root");
+    category("cedar-study", "", "Cancer studies", "cedar-lab");
+    category("cedar-other", "", "Community standards", "root");
+    category("cedar-code", "LAB-1", "Coded", "cedar-lab");
+    category("cedar-code-again", "LAB-1", "Coded elsewhere", "cedar-other");
+    Map<String, ObjectNode> before = new LinkedHashMap<>(categories);
+    before.keySet().removeAll(List.of("cedar-ncia", "cedar-gone"));
+
+    update(dir);
+
+    assertEquals(cedarId(NCIA), parentOf(RIDER));
+    assertEquals("cedar-cadsr", parentOf(NCI_STANDARDS));
+    assertFalse(categories.containsKey("cedar-gone"));
+    before.forEach((cedarId, category) -> assertEquals(category, categories.get(cedarId)));
+  }
+
   /** CEDAR refuses to delete a category that has children, so a branch that caDSR dropped goes from its leaves up. */
   @Test
   void aBranchThatCaDsrDroppedIsDeletedFromItsLeavesUp(@TempDir Path dir) throws Exception {

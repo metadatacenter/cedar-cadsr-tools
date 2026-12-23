@@ -196,20 +196,24 @@ public class CategoryUtil {
   }
 
   /**
-   * Reads a list of CedarCategory objects and stores them into a map (key: category unique id; value: CategorySummary)
+   * Reads a list of CedarCategory objects and stores caDSR's into a map (key: category unique id; value:
+   * CategorySummary). People's own categories share the tree. They need no identifier and can repeat one, so they are
+   * passed over, and caDSR's are looked for under them too.
    * @return Categories map
    */
   private static Map<String, CategorySummary> addCdeCategoriesToMap(List<CedarCategory> categories, Map<String,
       CategorySummary> categoriesMap) {
     for (CedarCategory category : categories) {
-      if (!categoriesMap.containsKey(category.getId())) {
+      String id = category.getId();
+      if (id != null && id.startsWith(CADSR_CATEGORY_SCHEMA_ORG_ID)) {
+        if (categoriesMap.containsKey(id)) {
+          throw new InternalError("Category already in map: " + id);
+        }
         String categoryHash = CategoryUtil.generateCategoryHashCode(category);
-        categoriesMap.put(category.getId(), new CategorySummary(category.getCedarId(),
+        categoriesMap.put(id, new CategorySummary(category.getCedarId(),
             category.getParentCategoryCedarId(), categoryHash));
-        addCdeCategoriesToMap(category.getChildren(), categoriesMap);
-      } else {
-        throw new InternalError("Category already in map: " + category.getId());
       }
+      addCdeCategoriesToMap(category.getChildren(), categoriesMap);
     }
     return categoriesMap;
   }
