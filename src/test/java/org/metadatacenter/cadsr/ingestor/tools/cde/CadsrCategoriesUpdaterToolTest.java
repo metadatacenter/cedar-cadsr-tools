@@ -72,11 +72,11 @@ class CadsrCategoriesUpdaterToolTest {
   @BeforeEach
   void startCedar() throws Exception {
     cedar = StubCedar.start();
-    category("root", "ROOT", "Root", null, false);
-    category("cedar-cadsr", CADSR_CATEGORY_SCHEMA_ORG_ID, "NCI caDSR", "root", true);
-    category("cedar-cip", CIP, "CIP", "cedar-cadsr", false);
-    category("cedar-ncia", NCIA, "NCIA Projects (former name)", "cedar-cip", false);
-    category("cedar-gone", GONE, "Gone", "cedar-cadsr", false);
+    category("root", "ROOT", "Root", null);
+    category("cedar-cadsr", CADSR_CATEGORY_SCHEMA_ORG_ID, "NCI caDSR", "root");
+    category("cedar-cip", CIP, "CIP", "cedar-cadsr");
+    category("cedar-ncia", NCIA, "NCIA Projects (former name)", "cedar-cip");
+    category("cedar-gone", GONE, "Gone", "cedar-cadsr");
     serveTheCategoryTree();
   }
 
@@ -114,11 +114,6 @@ class CadsrCategoriesUpdaterToolTest {
     assertEquals("NCIA Projects", categories.get("cedar-ncia").get("schema:name").asText());
     assertFalse(categories.containsKey("cedar-gone"));
     assertEquals("cedar-cip", cedarId(CIP), "an unchanged category keeps its identifier");
-    assertFalse(categories.get(cedarId(NCI_STANDARDS)).get("attachable").asBoolean(), "contexts are grouping-only");
-    assertFalse(categories.get(cedarId(PRO)).get("attachable").asBoolean(), "classification schemes are grouping-only");
-    assertTrue(categories.get(cedarId(RIDER)).get("attachable").asBoolean(), "classification scheme items are attachable");
-    assertTrue(categories.get(cedarId(RIDER_SUB)).get("attachable").asBoolean(), "sub-items are attachable");
-    assertTrue(categories.get(cedarId(MSAS)).get("attachable").asBoolean(), "leaf items are attachable");
     assertEquals(1, cedar.requests("PUT", "/resource/categories/").size(), "only the changed category is updated");
     assertTrue(Files.isRegularFile(marker));
     assertTrue(cedar.requests().stream().allMatch(req -> req.path().startsWith("/resource/categories")));
@@ -193,14 +188,13 @@ class CadsrCategoriesUpdaterToolTest {
   /** A category that caDSR dropped stays while an artifact carries it, with those above it, and the run goes on. */
   @Test
   void aDroppedCategoryThatArtifactsCarryIsKept(@TempDir Path dir) throws Exception {
-    category("cedar-gone-used", GONE + "/1_V1", "Gone, in use", "cedar-gone", true);
-    category("cedar-gone-unused", GONE + "/2_V1", "Gone, not in use", "cedar-gone", true);
+    category("cedar-gone-used", GONE + "/1_V1", "Gone, in use", "cedar-gone");
+    category("cedar-gone-unused", GONE + "/2_V1", "Gone, not in use", "cedar-gone");
     onArtifacts.add("cedar-gone-used");
 
     update(dir);
 
     assertTrue(categories.containsKey("cedar-gone-used"));
-    assertFalse(categories.get("cedar-gone-used").get("attachable").asBoolean(), "in-use dropped category is retired");
     assertTrue(categories.containsKey("cedar-gone"), "it is above one that stays");
     assertFalse(categories.containsKey("cedar-gone-unused"));
     assertEquals(cedarId(NCIA), parentOf(RIDER), "the new categories are still created");
@@ -214,17 +208,12 @@ class CadsrCategoriesUpdaterToolTest {
   }
 
   private void category(String cedarId, String identifier, String name, String parent) {
-    category(cedarId, identifier, name, parent, true);
-  }
-
-  private void category(String cedarId, String identifier, String name, String parent, boolean attachable) {
     ObjectNode node = JSON.createObjectNode();
     node.put("@id", cedarId);
     node.put("schema:identifier", identifier);
     node.put("schema:name", name);
     node.put("schema:description", name);
     node.put("parentCategoryId", parent);
-    node.put("attachable", attachable);
     categories.put(cedarId, node);
   }
 
@@ -234,7 +223,7 @@ class CadsrCategoriesUpdaterToolTest {
       JsonNode body = read(request);
       String cedarId = "cedar-new-" + categories.size();
       category(cedarId, body.get("schema:identifier").asText(), body.get("schema:name").asText(),
-          body.get("parentCategoryId").asText(), body.path("attachable").asBoolean(true));
+          body.get("parentCategoryId").asText());
       return new Reply(201, "{\"@id\": \"" + cedarId + "\"}");
     });
     cedar.answer("PUT", "/resource/categories/", request -> {
@@ -242,29 +231,8 @@ class CadsrCategoriesUpdaterToolTest {
         return REVISION_REQUIRED;
       }
       ObjectNode category = categories.get(idInPath(request));
-      JsonNode body = read(request);
-      category.put("schema:name", body.get("schema:name").asText());
-      category.put("schema:description", body.get("schema:description").asText());
-      if (body.has("attachable")) {
-        category.put("attachable", body.get("attachable").asBoolean());
-      }
-      return new Reply(200, category.toString());
-    });
-    cedar.answer("PATCH", "/resource/categories/", request -> {
-      if (request.ifMatch() == null) {
-        return REVISION_REQUIRED;
-      }
-      ObjectNode category = categories.get(idInPath(request));
-      JsonNode body = read(request);
-      if (body.has("schema:name")) {
-        category.put("schema:name", body.get("schema:name").asText());
-      }
-      if (body.has("schema:description")) {
-        category.put("schema:description", body.get("schema:description").asText());
-      }
-      if (body.has("attachable")) {
-        category.put("attachable", body.get("attachable").asBoolean());
-      }
+      category.put("schema:name", read(request).get("schema:name").asText());
+      category.put("schema:description", read(request).get("schema:description").asText());
       return new Reply(200, category.toString());
     });
     cedar.answer("DELETE", "/resource/categories/", request -> {

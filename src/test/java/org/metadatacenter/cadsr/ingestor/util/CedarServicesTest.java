@@ -95,20 +95,6 @@ class CedarServicesTest {
   }
 
   @Test
-  void deletingAnInUseCategoryRetiresItViaPatch() throws Exception {
-    String id = "https://repo.metadatacenter.orgx/categories/in-use";
-    String path = "/resource/categories/" + java.net.URLEncoder.encode(id, java.nio.charset.StandardCharsets.UTF_8);
-    cedar.answer("DELETE", path, 409, "{\"message\": \"still has artifacts\"}")
-        .answer("PATCH", path, 200, "{\"@id\":\"" + id + "\",\"attachable\":false}");
-
-    CedarServices.deleteCategory(id, CedarServer.LOCAL, KEY);
-
-    Request patch = only(cedar.requests("PATCH", path));
-    assertEquals("*", patch.ifMatch());
-    org.junit.jupiter.api.Assertions.assertFalse(read(patch).get("attachable").asBoolean());
-  }
-
-  @Test
   void theCategoryTreeNamesItsParents() throws Exception {
     cedar.answer("GET", "/resource/categories/tree", 200, """
         {"@id": "root", "schema:identifier": "ROOT", "schema:name": "Root", "children": [

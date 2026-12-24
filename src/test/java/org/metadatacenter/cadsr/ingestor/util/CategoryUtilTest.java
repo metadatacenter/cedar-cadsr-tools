@@ -128,31 +128,12 @@ class CategoryUtilTest {
     assertEquals(Set.of(CADSR_CATEGORY_SCHEMA_ORG_ID + "/ctx"), CategoryUtil.extractCdeCategoriesMap(all).keySet());
   }
 
-  /** Contexts and classification schemes only group; classification scheme items are attachable. */
-  @Test
-  void contextsAndSchemesAreGroupingOnlyWhileItemsAreAttachable() {
-    Classifications classifications = new Classifications();
-    Context context = context("CTEP", "1");
-    ClassificationScheme scheme = scheme("Disease", 123, "1", "Disease Scheme");
-    scheme.getCSI().add(item("Melanoma", 5, "1"));
-    context.getClassificationScheme().add(scheme);
-    classifications.getContext().add(context);
-
-    List<Category> categories = CategoryUtil.classificationsToCategoriesList(classifications);
-    org.junit.jupiter.api.Assertions.assertFalse(named(categories, "CTEP").isAttachable());
-    org.junit.jupiter.api.Assertions.assertFalse(named(categories, "Disease Scheme").isAttachable());
-    org.junit.jupiter.api.Assertions.assertTrue(named(categories, "Melanoma").isAttachable());
-  }
-
-  /** A category is updated when what CEDAR stores of it, including attachable, changes. */
+  /** A category is updated when what CEDAR stores of it, its identifier, name and description, changes. */
   @Test
   void theHashFollowsWhatCedarStores() {
     Category category = category("Cancer", "1", "p/a");
     String hash = CategoryUtil.generateCategoryHashCode(category);
     assertEquals(hash, CategoryUtil.generateCategoryHashCode(category("Cancer", "1", "p/a")));
-    category.setAttachable(false);
-    assertNotEquals(hash, CategoryUtil.generateCategoryHashCode(category));
-    category.setAttachable(true);
     category.setName("Cancers");
     assertNotEquals(hash, CategoryUtil.generateCategoryHashCode(category));
   }

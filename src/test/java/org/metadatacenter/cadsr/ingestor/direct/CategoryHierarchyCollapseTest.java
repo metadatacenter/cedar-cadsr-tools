@@ -18,37 +18,30 @@ class CategoryHierarchyCollapseTest {
         {
           "@id": "root",
           "schema:identifier": "ROOT-CATEGORY-ID",
-          "attachable": false,
           "children": [
             {
               "@id": "cde",
               "schema:identifier": "CDE-CATEGORY-ID",
-              "attachable": false,
               "children": [
                 {
                   "@id": "cadsr",
                   "schema:identifier": "CADSR-CATEGORY-ID",
-                  "attachable": true,
                   "children": [
                     {
                       "@id": "ctx",
                       "schema:identifier": "CADSR-CATEGORY-ID/CTEP_V1",
-                      "attachable": false,
                       "children": [
                         {
                           "@id": "scheme",
                           "schema:identifier": "CADSR-CATEGORY-ID/CTEP_V1/100_V1",
-                          "attachable": false,
                           "children": [
                             {
                               "@id": "parent-csi",
                               "schema:identifier": "CADSR-CATEGORY-ID/CTEP_V1/100_V1/1_V1",
-                              "attachable": true,
                               "children": [
                                 {
                                   "@id": "child-csi",
                                   "schema:identifier": "CADSR-CATEGORY-ID/CTEP_V1/100_V1/1_V1/2_V1",
-                                  "attachable": true,
                                   "children": []
                                 }
                               ]
@@ -56,7 +49,6 @@ class CategoryHierarchyCollapseTest {
                             {
                               "@id": "sibling-csi",
                               "schema:identifier": "CADSR-CATEGORY-ID/CTEP_V1/100_V1/3_V1",
-                              "attachable": true,
                               "children": []
                             }
                           ]
@@ -78,6 +70,7 @@ class CategoryHierarchyCollapseTest {
     assertEquals("cadsr", inventory.cadsrRootCategoryId());
     assertEquals(List.of("child-csi", "sibling-csi"),
         inventory.collapseToMostSpecific(List.of("ctx", "scheme", "parent-csi", "child-csi", "sibling-csi")));
-    assertEquals(List.of(), inventory.collapseToMostSpecific(List.of("ctx", "scheme")));
+    assertEquals(List.of("scheme"), inventory.collapseToMostSpecific(List.of("ctx", "scheme")));
+    assertEquals(List.of(), inventory.collapseToMostSpecific(List.of()));
   }
 }
