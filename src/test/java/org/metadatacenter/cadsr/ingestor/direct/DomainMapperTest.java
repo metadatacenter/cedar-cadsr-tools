@@ -3,6 +3,7 @@ package org.metadatacenter.cadsr.ingestor.direct;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.CodeIris;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.DomainMapper;
 import org.metadatacenter.cadsr.ingestor.direct.mapping.ImportOptions;
@@ -13,7 +14,11 @@ import org.metadatacenter.cadsr.ingestor.direct.model.Finding;
 import org.metadatacenter.cadsr.ingestor.direct.source.CadsrXmlReader;
 import org.metadatacenter.cadsr.ingestor.direct.source.SourceValueDomain;
 
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -126,6 +131,90 @@ class DomainMapperTest {
     assertTrue(mapping.isMapped());
     assertEquals(List.of("Other", "Ulna"), codes(mapping));
     assertTrue(findingCodes(mapping).contains("duplicate-rows-merged"));
+  }
+
+  @Test
+  void aCurrentRowMergedBehindARetiredRowIsReported() {
+    String warning = "current-duplicate-row-ignored";
+    String ended = "12/31/2021 0:0:0";
+    Synthetic.Domain retiredFirst = Synthetic.enumerated("8100012", "1")
+        .pv("A", "Alpha", "6510001", "1", "C96510001", ended).pv("A", "Alpha", "6510001").pv("B", "Beta", "6510002");
+    DomainMapping kept = map(retiredFirst);
+    assertEquals(List.of("A", "B"), codes(kept));
+    assertTrue(kept.entries().get(0).retired(), "The first row still decides");
+    assertTrue(findingCodes(kept).contains(warning));
+
+    DomainMapper excluding = new DomainMapper(OPTIONS.withIncludeRetiredCodes(false));
+    DomainMapping excluded = excluding.map(domain(retiredFirst));
+    assertEquals(List.of("B"), codes(excluded), "The diagnostic does not change membership");
+    assertTrue(findingCodes(excluded).contains(warning));
+
+    DomainMapping currentFirst = excluding.map(domain(Synthetic.enumerated("8100012", "1")
+        .pv("A", "Alpha", "6510001").pv("A", "Alpha", "6510001", "1", "C96510001", ended)
+        .pv("B", "Beta", "6510002")));
+    assertEquals(List.of("A", "B"), codes(currentFirst));
+    assertFalse(findingCodes(currentFirst).contains(warning));
+
+    DomainMapping bothRetired = map(Synthetic.enumerated("8100012", "1")
+        .pv("A", "Alpha", "6510001", "1", "C96510001", ended).pv("A", "Alpha", "6510001", "1", "C96510001", ended));
+    assertFalse(findingCodes(bothRetired).contains(warning));
+  }
+
+  @Test
+  void mergedRowsReportADifferentMeaningVersionOrConceptOrder() {
+    String warning = "duplicate-rows-differ";
+    DomainMapping versions = map(Synthetic.enumerated("8100013", "1")
+        .pv("A", "Alpha", null, "1", null, null).pv("A", "Alpha", null, "2", null, null));
+    assertEquals(List.of("A"), codes(versions));
+    assertTrue(findingCodes(versions).contains(warning), "Without a meaning ID only the version tells them apart");
+
+    Synthetic.Domain compound = Synthetic.enumerated("8100014", "1")
+        .pv("A", "Alpha", "6520001", "1", "C11,C12", null).pv("A", "Alpha", "6520001", "1", "C11,C12", null);
+    assertFalse(findingCodes(map(compound)).contains(warning), "Identical rows are not reported as different");
+    String xml = Synthetic.export(Synthetic.cde("7000001", "1").domain(compound).xml()).replaceFirst("<VMPUBLICID>",
+        "<MEANINGCONCEPTDISPLAYORDER>1, 0</MEANINGCONCEPTDISPLAYORDER><VMPUBLICID>");
+    DomainMapping order = new DomainMapper(OPTIONS).map(Checks.present(
+        CadsrXmlReader.readXml("synthetic.xml", xml).cdes().get(0).valueDomain(), "the compound value domain"));
+    assertEquals(List.of("A"), codes(order));
+    assertTrue(findingCodes(order).contains(warning));
+  }
+
+  @Test
+  void aLabelTheReaderCouldNotDecodeIsReported(@TempDir Path dir) throws IOException {
+    String xml = Synthetic.export(Synthetic.cde("7000001", "1").domain(Synthetic.enumerated("8100015", "1")
+        .pv("A", "Caf\u00e9", "6530001").pv("B", "Beta", "6530002")).xml());
+    Path file = dir.resolve("export.xml");
+    // The declaration says UTF-8, but the accented letter is a single Latin-1 byte.
+    Files.write(file, xml.getBytes(StandardCharsets.ISO_8859_1));
+    CadsrXmlReader.ReadResult read = CadsrXmlReader.read(List.of(file));
+    assertTrue(read.findings().isEmpty(), "The reader does not count malformed bytes");
+    DomainMapping mapping = new DomainMapper(OPTIONS).map(
+        Checks.present(read.cdes().get(0).valueDomain(), "the value domain with a damaged label"));
+    assertTrue(mapping.isMapped());
+    assertEquals("Caf\uFFFD", mapping.entries().get(0).label());
+    List<Finding> reported = mapping.findings().stream()
+        .filter(f -> f.code().equals("label-altered-by-reader")).toList();
+    assertEquals(1, reported.size());
+    assertEquals(Finding.Severity.WARNING, reported.get(0).severity());
+    assertTrue(reported.get(0).detail().contains("code 'A'"));
+  }
+
+  /** Records current behavior. Whether any of these codes means missing data is an open policy decision. */
+  @Test
+  void codesThatLookLikeMissingDataStayOrdinaryAnswers() {
+    List<String> literals = List.of("NULL", "N/A", ".", "-9", "999");
+    Synthetic.Domain source = Synthetic.enumerated("8100016", "1");
+    for (int i = 0; i < literals.size(); i++) {
+      source.pv(literals.get(i), "Meaning " + i, String.valueOf(6540001 + i));
+    }
+    DomainMapping mapping = map(source);
+    assertTrue(mapping.isMapped());
+    assertEquals(literals, codes(mapping));
+
+    assertEquals("empty-code", map(Synthetic.enumerated("8100017", "1").pv("", "Empty", "6550001")).reasonCode());
+    DomainMapping blank = map(Synthetic.enumerated("8100017", "1").pv("  ", "Blank", "6550001"));
+    assertEquals(List.of("  "), codes(blank));
+    assertTrue(findingCodes(blank).contains("code-has-surrounding-whitespace"));
   }
 
   @Test

@@ -49,6 +49,9 @@ class RuleComparatorTest {
     assertEquals(WIDENED, compare(current.deepCopy().put("decimalPlace", 1), number).verdict());
     assertEquals(CHANGED, compare(current.deepCopy().put("unitOfMeasure", "g"), number).verdict());
     assertEquals(CHANGED, compare(current.deepCopy().put("numberType", "xsd:byte"), number).verdict());
+    var untyped = current.deepCopy();
+    untyped.remove("numberType");
+    assertEquals(NARROWED, compare(untyped, number).verdict(), "An omitted type is not a proof");
     assertEquals(5, verifyProjection(rules(), number).size());
     assertFalse(verifyProjection(null, number).isEmpty());
     assertFalse(verifyProjection(current.put("minValue", "invalid"), number).isEmpty());
@@ -86,6 +89,125 @@ class RuleComparatorTest {
       legacy.withArray("classes").addObject().put("uri", "urn:old:" + entry.code()).put("prefLabel", entry.code());
     }
     assertEquals(SAME, compare(legacy, codes).verdict());
+  }
+
+  private static void assertReview(String expected, ObjectNode current, DomainMapping mapping) {
+    var reasons = reviewReasons(current, mapping);
+    assertEquals(1, reasons.size(), reasons.toString());
+    assertTrue(reasons.get(0).contains(expected), reasons.toString());
+  }
+
+  @Test void answersKeepTheirMeaningOnlyWithTheSameIdentifierAndLabel() {
+    var codes = map(ApplierTest.smoking("1"));
+    var entry = codes.entries().get(0);
+    assertTrue(reviewReasons(null, codes).isEmpty());
+    assertTrue(reviewReasons(rules(), codes).isEmpty());
+    assertTrue(reviewReasons(classes(codes, 2), codes).isEmpty(), "Added answers belong to the verdict");
+    var proved = classes(codes, 3);
+    var row = (ObjectNode) proved.at("/classes/0");
+    for (String preferred : List.of(entry.code(), entry.label())) {
+      row.put("prefLabel", preferred);
+      assertTrue(reviewReasons(proved, codes).isEmpty(), preferred);
+    }
+    row.put("prefLabel", "Local wording");
+    assertReview("labels would change", proved, codes);
+    row.remove("prefLabel");
+    row.put("label", "Never Smoker");
+    assertEquals(SAME, compare(proved, codes).verdict());
+    assertReview("labels would change", proved, codes);
+    row.remove("label");
+    assertReview("labels would change", proved, codes);
+
+    // A row that repeats an identifier with another label cannot hide behind the matching row.
+    var repeated = classes(codes, 3);
+    repeated.withArray("classes").addObject().put("uri", entry.iri()).put("label", "Other meaning");
+    assertReview("labels would change", repeated, codes);
+
+    // The label agrees as well, but the identifier of the recorded answer does not.
+    var legacy = rules();
+    legacy.withArray("classes").addObject().put("uri", "urn:old:01").put("prefLabel", entry.code())
+        .put("label", entry.label());
+    assertReview("different identifiers", legacy, codes);
+  }
+
+  @Test void rulesOutsideTheComparisonNeedReview() {
+    var codes = map(ApplierTest.smoking("1"));
+    var text = map(Synthetic.nonEnumerated("8200001", "1", "CHARACTER").lengths("2", "35"));
+    for (String key : List.of("actions", "exclusions", "exclude", "values", "futureRule")) {
+      var coded = classes(codes, 3);
+      coded.putArray(key);
+      assertTrue(reviewReasons(coded, codes).isEmpty(), key);
+      coded.withArray(key).addObject().put("termUri", codes.entries().get(0).iri());
+      assertEquals(SAME, compare(coded, codes).verdict());
+      assertReview(key, coded, codes);
+      var string = rules().put("minLength", 2).put("maxLength", 35);
+      string.putArray(key).add("urn:term");
+      assertReview(key, string, text);
+    }
+    var literals = classes(codes, 3);
+    literals.putArray("literals").addObject().put("label", "Other");
+    assertReview("literals", literals, codes);
+    assertTrue(reviewReasons(classes(codes, 3).put("includeInactive", false), codes).isEmpty());
+    assertReview("includeInactive", classes(codes, 3).put("includeInactive", true), codes);
+  }
+
+  @Test void aDefaultMustRemainAProvedAnswer() {
+    var codes = map(ApplierTest.smoking("1"));
+    var entry = codes.entries().get(0);
+    var coded = classes(codes, 3);
+    var preset = coded.putObject("defaultValue").put("termUri", entry.iri()).put("rdfs:label", entry.label());
+    assertTrue(reviewReasons(coded, codes).isEmpty());
+    preset.put("rdfs:label", "Other meaning");
+    assertReview("default", coded, codes);
+    preset.remove("rdfs:label");
+    assertReview("default", coded, codes);
+    preset.put("termUri", "urn:old:01").put("rdfs:label", entry.label());
+    assertReview("default", coded, codes);
+    assertTrue(reviewReasons(coded.put("defaultValue", ""), codes).isEmpty());
+    assertTrue(reviewReasons(coded.putNull("defaultValue"), codes).isEmpty());
+    assertReview("default", coded.put("defaultValue", entry.code()), codes);
+
+    var text = map(Synthetic.nonEnumerated("8200001", "1", "CHARACTER").lengths("2", "35"));
+    var literal = rules().put("minLength", 2).put("maxLength", 35).put("defaultValue", "none");
+    assertTrue(reviewReasons(literal, text).isEmpty());
+    assertTrue(reviewReasons(literal.put("maxLength", 10), text).isEmpty(), "A superset accepts the default");
+    assertReview("default", literal.put("maxLength", 40), text);
+  }
+
+  @Test void onlyTheLegacyValueSetOfTheSameDomainVersionIsADocumentedSource() {
+    var codes = map(ApplierTest.smoking("1"));
+    String base = "https://cadsr.nci.nih.gov/metadata/CADSR-VS/";
+    var documented = rules();
+    var valueSet = documented.putArray("valueSets").addObject().put("vsCollection", "CADSR-VS")
+        .put("uri", base + "VD8500001v1");
+    assertEquals(UNVERIFIABLE, compare(documented, codes).verdict());
+    assertTrue(reviewReasons(documented, codes).isEmpty());
+    valueSet.put("uri", "https://example.org/metadata/CADSR-VS/VD8500001v1");
+    assertFalse(RuleComparator.reviewReasons(documented, codes).isEmpty());
+    valueSet.put("uri", base + "VD8500001v1").putObject("version").put("id", "old");
+    assertFalse(RuleComparator.reviewReasons(documented, codes).isEmpty());
+    valueSet.remove("version");
+    for (String other : List.of("VD8500001v2", "VD8500002v1", "VD18500001v1", "77d61de2")) {
+      valueSet.put("uri", base + other);
+      assertReview("not exactly the legacy value set", documented, codes);
+    }
+    valueSet.put("uri", base + "VD8500001v1").put("vsCollection", "CEDARVS");
+    assertReview("not exactly the legacy value set", documented, codes);
+    valueSet.remove("vsCollection");
+    assertReview("not exactly the legacy value set", documented, codes);
+    valueSet.put("vsCollection", "CADSR-VS").putArray("exclusions").add("urn:term");
+    assertReview("excludes terms", documented, codes);
+    valueSet.remove("exclusions");
+    documented.set("classes", classes(codes, 1).get("classes"));
+    assertReview("beside its value set", documented, codes);
+    documented.remove("classes");
+    documented.withArray("valueSets").add(valueSet.deepCopy());
+    assertReview("not exactly the legacy value set", documented, codes);
+    for (String source : List.of("ontologies", "branches")) {
+      var external = rules();
+      external.putArray(source).addObject().put("acronym", "SYNTH");
+      assertReview(source, external, codes);
+    }
   }
 
   @Test void temporalBindingsProveTheExactProjectedTypeForEachDatatype() {

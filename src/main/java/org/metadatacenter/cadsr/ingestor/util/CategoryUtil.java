@@ -36,19 +36,19 @@ public class CategoryUtil {
 
     for (Context context : classifications.getContext()) {
 
-      // Level 1 (root categories)
+      // Level 1 (contexts only group schemes beneath them)
       Category ctxCategory = generateCategory(context.getPreferredName(), Optional.empty(), Optional.empty(),
           Optional.empty(),
-          Optional.empty(), Optional.empty(), context.getVersion().toString(), CADSR_CATEGORY_SCHEMA_ORG_ID);
+          Optional.empty(), Optional.empty(), context.getVersion().toString(), CADSR_CATEGORY_SCHEMA_ORG_ID, false);
       addCategoryToList(ctxCategory, categories);
 
-      // Level 2
+      // Level 2 (classification schemes only group items beneath them)
       for (ClassificationScheme cs : context.getClassificationScheme()) {
         String version = cs.getVersion() != null ? cs.getVersion().toString() : "1";
         Category csCategory = generateCategory(cs.getPreferredName(), Optional.of(ctxCategory.getLocalId()),
             Optional.empty(),
             Optional.of(cs.getPublicId().toString()), Optional.ofNullable(cs.getLongName()), Optional.empty(),
-            version, ctxCategory.getUniqueId());
+            version, ctxCategory.getUniqueId(), false);
         addCategoryToList(csCategory, categories);
 
         // Levels 3 and beyond. Every item goes into the one list, so an item is compared with its
@@ -69,7 +69,7 @@ public class CategoryUtil {
 
     Category category = generateCategory(csi.getClassificationSchemeItemName(), ctxLocalId, csLocalId,
         Optional.of(csi.getPublicId().toString()), Optional.empty(), Optional.of(csi.getClassificationSchemeItemType()),
-        csi.getVersion().toString(), parentUniqueId);
+        csi.getVersion().toString(), parentUniqueId, true);
 
     addCategoryToList(category, categories);
 
@@ -120,7 +120,7 @@ public class CategoryUtil {
   private static Category generateCategory(String name, Optional<String> ctxLocalId, Optional<String> csLocalId,
                                            Optional<String> publicId,
                                            Optional<String> longName, Optional<String> type, String version,
-                                           String parentUniqueId) {
+                                           String parentUniqueId, boolean attachable) {
 
     String categoryPublicId = publicId.isPresent() ? publicId.get() : null;
     String localId = generateCategoryLocalId(name, publicId, version);
@@ -131,7 +131,7 @@ public class CategoryUtil {
     String categoryType = type.isPresent() ? type.get() : null;
 
     return new Category(categoryPublicId, version, localId, cadsrId, uniqueId, categoryName, description,
-        categoryType, parentUniqueId);
+        categoryType, parentUniqueId, attachable);
   }
 
   public static String generateCategoryLocalId(String name, Optional<String> publicId, String version) {
@@ -172,18 +172,20 @@ public class CategoryUtil {
   }
 
   public static String generateCategoryHashCode(CedarCategory cedarCategory) {
-    return GeneralUtil.getSha1(cedarCategory.getId() + cedarCategory.getName() + cedarCategory.getDescription());
+    return GeneralUtil.getSha1(
+        cedarCategory.getId() + cedarCategory.getName() + cedarCategory.getDescription() + cedarCategory.isAttachable());
   }
 
   public static Map<String, CategorySummary> generateExistingCategoriesMap(CedarServer server,
                                                                            String apiKey) throws IOException {
-    Map<String, CategorySummary> existingCategoriesMap = new HashMap<>();
+    // In the order of the tree, each category before those under it.
+    Map<String, CategorySummary> existingCategoriesMap = new LinkedHashMap<>();
     CedarCategory currentCedarCategoryTree = CedarServices.getCedarCategoryTree(server, apiKey);
     return addCdeCategoriesToMap(currentCedarCategoryTree.getChildren(), existingCategoriesMap);
   }
 
   public static Map<String, CategorySummary> extractCdeCategoriesMap(Map<String, CategorySummary> allCategories) {
-    Map<String, CategorySummary> cdeCategories = new HashMap<>();
+    Map<String, CategorySummary> cdeCategories = new LinkedHashMap<>();
     for (String categoryUniqueId : allCategories.keySet()) {
       // Ignore the root NCI caDSR category
       if (categoryUniqueId.startsWith(CADSR_CATEGORY_SCHEMA_ORG_ID) &&
@@ -195,22 +197,36 @@ public class CategoryUtil {
   }
 
   /**
-   * Reads a list of CedarCategory objects and stores them into a map (key: category unique id; value: CategorySummary)
+   * Reads a list of CedarCategory objects and stores caDSR's into a map (key: category unique id; value:
+   * CategorySummary). People's own categories share the tree. They need no identifier and can repeat one, so they are
+   * passed over, and caDSR's are looked for under them too.
    * @return Categories map
    */
   private static Map<String, CategorySummary> addCdeCategoriesToMap(List<CedarCategory> categories, Map<String,
       CategorySummary> categoriesMap) {
     for (CedarCategory category : categories) {
-      if (!categoriesMap.containsKey(category.getId())) {
+      String id = category.getId();
+      if (id != null && id.startsWith(CADSR_CATEGORY_SCHEMA_ORG_ID)) {
+        if (categoriesMap.containsKey(id)) {
+          throw new InternalError("Category already in map: " + id);
+        }
         String categoryHash = CategoryUtil.generateCategoryHashCode(category);
-        categoriesMap.put(category.getId(), new CategorySummary(category.getCedarId(),
+        categoriesMap.put(id, new CategorySummary(category.getCedarId(),
             category.getParentCategoryCedarId(), categoryHash));
-        addCdeCategoriesToMap(category.getChildren(), categoriesMap);
-      } else {
-        throw new InternalError("Category already in map: " + category.getId());
       }
+      addCdeCategoriesToMap(category.getChildren(), categoriesMap);
     }
     return categoriesMap;
+  }
+
+  /**
+   * The categories of a map in tree order, each after those under it. CEDAR refuses to delete a category that has
+   * children, so this is the order to delete them in.
+   */
+  public static List<CategorySummary> childrenFirst(Map<String, CategorySummary> categories) {
+    List<CategorySummary> childrenFirst = new ArrayList<>(categories.values());
+    Collections.reverse(childrenFirst);
+    return childrenFirst;
   }
 
   /**
@@ -221,7 +237,7 @@ public class CategoryUtil {
         Collections.unmodifiableMap(CategoryUtil.generateExistingCategoriesMap(cedarEnvironment, apiKey));
     // Keep only the CDE categories (ignoring the top-level CDE category)
     Map<String, CategorySummary> existingCdeCategoriesMap = CategoryUtil.extractCdeCategoriesMap(allCategoriesMap);
-    for (CategorySummary categorySummary : existingCdeCategoriesMap.values()) {
+    for (CategorySummary categorySummary : childrenFirst(existingCdeCategoriesMap)) {
       CedarServices.deleteCategory(categorySummary.getCedarId(), cedarEnvironment, apiKey);
     }
   }

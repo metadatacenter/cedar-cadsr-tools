@@ -21,7 +21,7 @@ import java.util.function.Function;
  */
 public final class StubCedar implements AutoCloseable {
 
-  public record Request(String method, String path, String query, String authorization, String body) {
+  public record Request(String method, String path, String query, String authorization, String ifMatch, String body) {
   }
 
   public record Reply(int status, String body) {
@@ -82,6 +82,7 @@ public final class StubCedar implements AutoCloseable {
   private void handle(HttpExchange exchange) throws IOException {
     Request request = new Request(exchange.getRequestMethod(), exchange.getRequestURI().getRawPath(),
         exchange.getRequestURI().getRawQuery(), exchange.getRequestHeaders().getFirst("Authorization"),
+        exchange.getRequestHeaders().getFirst("If-Match"),
         new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
     requests.add(request);
     Reply reply = new Reply(404, "{\"message\": \"no route\"}");

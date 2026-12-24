@@ -55,6 +55,10 @@ public class CategoryActionsProcessor {
     if (createCategoryActions.size() > 0) {
       executeCreateActions();
     }
+    int kept = CategoryStats.getInstance().numberOfCategoriesKept;
+    if (kept > 0) {
+      logger.warn(kept + " categories were kept rather than deleted, because they are in use.");
+    }
     logger.info("Finished applying category actions.");
   }
 

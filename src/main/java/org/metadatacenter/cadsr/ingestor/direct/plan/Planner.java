@@ -233,7 +233,7 @@ public final class Planner {
     if (series.isEmpty()) {
       return null;
     }
-    DomainEntry last = series.get(series.size() - 1);
+    DomainEntry last = series.getLast();
     return new Head(last.constraintId(), null, Objects.requireNonNull(last.cedarVersion()));
   }
 
@@ -447,7 +447,11 @@ public final class Planner {
         }
         cedarCategories.addAll(resolved);
       }
-      plan.cedarCategoryIds = new ArrayList<>(new TreeSet<>(cedarCategories));
+      List<String> resolvedIds = inventory.collapseToMostSpecific(cedarCategories);
+      if (resolvedIds.isEmpty() && inventory.cadsrRootCategoryId() != null) {
+        resolvedIds = List.of(inventory.cadsrRootCategoryId());
+      }
+      plan.cedarCategoryIds = resolvedIds;
     }
     if (head == null) {
       plan.action = FieldAction.CREATE_BOUND;
@@ -522,6 +526,11 @@ public final class Planner {
 
     RuleComparator.Comparison comparison = RuleComparator.compare(head.effectiveRules(), mapping);
     plan.comparison = comparison.verdict().name();
+    List<String> review = RuleComparator.reviewReasons(head.effectiveRules(), mapping);
+    if (!review.isEmpty()) {
+      return refuse(plan, head, "rebind-review-required", "An equivalent binding of field " + head.id()
+          + " to domain " + domain.key + " is not proved. " + String.join(" ", review), findings);
+    }
     if (comparison.blocksWithoutOverride() && !options.allowWidening()) {
       return refuse(plan, head, "would-widen-existing-field", "Rebinding field " + head.id() + " would be "
           + comparison.verdict() + ": " + comparison.details(), findings);

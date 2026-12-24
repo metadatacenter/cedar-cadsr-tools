@@ -314,6 +314,8 @@ public final class DomainMapper {
             || !Objects.equals(row.meaningDescription(), first.meaningDescription())
             || !Objects.equals(row.concepts(), first.concepts())
             || !Objects.equals(row.conceptOrigin(), first.conceptOrigin())
+            || !Objects.equals(row.conceptDisplayOrder(), first.conceptDisplayOrder())
+            || !Objects.equals(row.valueMeaningVersion(), first.valueMeaningVersion())
             || !Objects.equals(row.beginDate(), first.beginDate())
             || !Objects.equals(row.endDate(), first.endDate())) {
           detailsDiffer = true;
@@ -326,12 +328,24 @@ public final class DomainMapper {
               "Code " + quote(code) + " appears in " + rows.size()
                   + " rows of the same value meaning whose details differ. The first row's details are used."));
         }
+        // The first row alone decides retirement. Report a current row that this choice overrides.
+        if (first.isRetired() && rows.stream().anyMatch(row -> !row.isRetired())) {
+          findings.add(Finding.warning("current-duplicate-row-ignored", subject,
+              "Code " + quote(code) + " is retired in its first row but current in another row of the same value "
+                  + "meaning. The first row is used, so the code is "
+                  + (options.includeRetiredCodes() ? "kept but recorded as retired." : "excluded.")
+                  + " Review the source before publishing."));
+        }
       }
       String label = first.meaning();
       if (label == null) {
         label = code;
         findings.add(Finding.warning("label-missing-uses-code", subject,
             "Code " + quote(code) + " has no value meaning. Its code is offered as its label."));
+      } else if (label.indexOf('\uFFFD') >= 0) {
+        findings.add(Finding.warning("label-altered-by-reader", subject,
+            "The label " + quote(label) + " of code " + quote(code) + " contains a character the source could not "
+                + "represent, so its exact text is unknown. Review it before publishing."));
       }
       boolean member = options.includeRetiredCodes() || !first.isRetired();
       if (first.isRetired()) {

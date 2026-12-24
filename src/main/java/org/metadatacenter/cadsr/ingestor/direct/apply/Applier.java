@@ -526,6 +526,7 @@ public final class Applier {
     if (Inventory.PUBLISHED.equals(draft.body().path("bibo:status").asText())) {
       throw new VerificationException("Field " + draftId + " is published and cannot be rebound in place.");
     }
+    requirePlannedRules(field, draftId, draft.body().get("_valueConstraints"), mapping);
     String snapshot = inPlace ? snapshot(field, draft.body()) : null;
     ObjectNode body = bind(draft.body(), target.id(), target.version());
     Versioned bound = client.replaceField(draftId, body, draft.etag());
@@ -537,6 +538,23 @@ public final class Applier {
         inPlace ? null : predecessorId, inPlace ? null : predecessorVersion, snapshot), "field-bound");
     return publishAndVerify(field, draftId, bound.etag(), target, mapping, inPlace ? null : predecessorId,
         inPlace ? null : predecessorVersion, snapshot);
+  }
+
+  /**
+   * Refuses to bind a draft whose rules need review or no longer compare as the plan states. A draft can be edited
+   * after the inventory was read. The entity tag then protects the rules checked here until they are replaced.
+   */
+  private static void requirePlannedRules(FieldPlan field, String draftId, @Nullable JsonNode current,
+                                          DomainMapping mapping) throws VerificationException {
+    List<String> review = RuleComparator.reviewReasons(current, mapping);
+    if (!review.isEmpty()) {
+      throw new VerificationException("Field " + draftId + " needs review before binding. " + String.join(" ", review));
+    }
+    String verdict = RuleComparator.compare(current, mapping).verdict().name();
+    if (!verdict.equals(field.comparison)) {
+      throw new VerificationException("The rules of field " + draftId + " changed after planning. They compare as "
+          + verdict + ", and the plan states " + field.comparison + ".");
+    }
   }
 
   private ObjectNode publishAndVerify(FieldPlan field, String id, @Nullable String etag, Target target,

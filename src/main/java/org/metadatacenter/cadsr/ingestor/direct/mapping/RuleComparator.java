@@ -2,6 +2,7 @@ package org.metadatacenter.cadsr.ingestor.direct.mapping;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.jspecify.annotations.Nullable;
+import org.metadatacenter.constant.OntologyAndValueSetConstants;
 import org.metadatacenter.cadsr.ingestor.direct.model.CodedEntry;
 import org.metadatacenter.cadsr.ingestor.direct.model.ConstraintKind;
 import org.metadatacenter.cadsr.ingestor.direct.model.DomainMapping;
@@ -25,6 +26,9 @@ import java.util.Set;
  * {@code numberType}, {@code unitOfMeasure} and {@code decimalPlace}, explicit coded entries appear as
  * {@code classes} identified by {@code uri}, and the {@code datatype} of a temporal definition appears as
  * {@code temporalType}. Duration projects to {@code durationType}.
+ *
+ * <p>A verdict covers only the accepted answers. {@link #reviewReasons} reports what a verdict leaves out: rules the
+ * comparison does not examine, answers whose meaning is not proved and defaults that may no longer hold.
  */
 public final class RuleComparator {
 
@@ -67,6 +71,149 @@ public final class RuleComparator {
       case DURATION -> compareProjection(current, mapping);
       case TEMPORAL -> compareTemporal(current, mapping, details);
     };
+  }
+
+  /** Field settings that stay on the field when it is bound. The default is reviewed separately. */
+  private static final Set<String> LOCAL_KEYS = Set.of("requiredValue", "recommendedValue", "multipleChoice",
+      "defaultValue");
+
+  /** The collection of the value sets the legacy importer generated. */
+  private static final String LEGACY_COLLECTION = "CADSR-VS";
+
+  /**
+   * Why an existing field must be reviewed by a person before it is bound to this definition. An empty list means
+   * that the verdict of {@link #compare} describes every effect of the binding. Permission to widen a field does not
+   * cover these reasons, because they concern lost rules and changed meanings rather than additional answers.
+   */
+  public static List<String> reviewReasons(@Nullable JsonNode current, DomainMapping mapping) {
+    List<String> reasons = new ArrayList<>();
+    if (current == null || current.isNull()) {
+      return reasons;
+    }
+    if (!current.isObject()) {
+      reasons.add("The current rules cannot be read.");
+      return reasons;
+    }
+    Set<String> compared = comparedKeys(mapping.mappedKind());
+    for (var keys = current.fieldNames(); keys.hasNext();) {
+      String key = keys.next();
+      // An explicit false equals the default, so only a true flag adds a rule.
+      boolean inactiveByDefault = key.equals("includeInactive") && current.path(key).isBoolean()
+          && !current.path(key).booleanValue();
+      if (!LOCAL_KEYS.contains(key) && !compared.contains(key) && hasAny(current, key) && !inactiveByDefault) {
+        reasons.add("The comparison does not cover the current rule " + key + ", which the binding may lose.");
+      }
+    }
+    if (mapping.mappedKind() == ConstraintKind.CODED) {
+      reviewCollections(current, mapping, reasons);
+      reviewAnswers(current, mapping, reasons);
+    }
+    reviewDefault(current, mapping, reasons);
+    return reasons;
+  }
+
+  /** The rule keys whose presence or value {@link #compare} takes into account for a definition of this kind. */
+  private static Set<String> comparedKeys(ConstraintKind kind) {
+    return switch (kind) {
+      case CODED -> Set.of("classes", "valueSets", "ontologies", "branches", "minLength", "maxLength", "regex",
+          "numberType", "minValue", "maxValue", "temporalType");
+      case STRING -> Set.of("minLength", "maxLength", "regex", "classes", "valueSets", "ontologies", "branches",
+          "numberType", "literals", "temporalType");
+      case NUMERIC -> Set.of("numberType", "minValue", "maxValue", "decimalPlace", "unitOfMeasure", "classes",
+          "valueSets", "ontologies", "branches", "minLength", "maxLength", "literals", "temporalType");
+      case TEMPORAL -> {
+        Set<String> keys = new LinkedHashSet<>(List.of(NON_TEMPORAL_RULE_KEYS));
+        keys.addAll(List.of("temporalType", "temporalGranularity", "timezoneEnabled"));
+        yield keys;
+      }
+      case DURATION -> Set.of("durationType");
+      case BOOLEAN -> Set.of();
+    };
+  }
+
+  /** Only the legacy value set of this exact domain version is a documented source for an unverifiable rebinding. */
+  private static void reviewCollections(JsonNode current, DomainMapping mapping, List<String> reasons) {
+    for (String collection : List.of("ontologies", "branches")) {
+      if (hasAny(current, collection)) {
+        reasons.add("The current answers come from " + collection + ", whose members are unknown offline.");
+      }
+    }
+    if (!hasAny(current, "valueSets")) {
+      return;
+    }
+    JsonNode valueSets = current.path("valueSets");
+    JsonNode only = valueSets.path(0);
+    String domainIri = OntologyAndValueSetConstants.CADSR_VALUE_SETS_ONTOLOGY_IRI + "VD" + mapping.key().asString();
+    if (!valueSets.isArray() || valueSets.size() != 1 || !LEGACY_COLLECTION.equals(text(only, "vsCollection"))
+        || !domainIri.equals(text(only, "uri")) || only.has("version") || only.has("sourceSystem")) {
+      reasons.add("The current value sets are not exactly the legacy value set of domain " + mapping.key().asString()
+          + ".");
+    }
+    if (hasAny(only, "exclusions")) {
+      reasons.add("The current value set excludes terms.");
+    }
+    if (hasAny(current, "classes")) {
+      reasons.add("The field lists explicit answers beside its value set.");
+    }
+  }
+
+  /** An answer keeps its meaning only when both its identifier and its label stay the same. */
+  private static void reviewAnswers(JsonNode current, DomainMapping mapping, List<String> reasons) {
+    Map<String, CodedEntry> members = new LinkedHashMap<>();
+    Set<String> codes = new LinkedHashSet<>();
+    for (CodedEntry entry : mapping.entries()) {
+      if (entry.member()) {
+        members.put(entry.iri(), entry);
+        codes.add(entry.code());
+      }
+    }
+    Set<String> codeOnly = new LinkedHashSet<>();
+    Set<String> relabeled = new LinkedHashSet<>();
+    for (JsonNode cls : current.path("classes")) {
+      String uri = cls.path("uri").asText("");
+      String label = text(cls, "label");
+      String preferred = text(cls, "prefLabel");
+      CodedEntry entry = members.get(uri);
+      if (entry == null) {
+        String code = preferred != null ? preferred : label;
+        if (code != null && codes.contains(code)) {
+          codeOnly.add(code + " (" + uri + ")");
+        }
+      } else if (!entry.label().equals(label)) {
+        relabeled.add(uri + " from " + label + " to " + entry.label());
+      } else if (preferred != null && !preferred.equals(label) && !preferred.equals(entry.code())) {
+        relabeled.add(uri + " from preferred label " + preferred + " to " + entry.label());
+      }
+    }
+    if (!codeOnly.isEmpty()) {
+      reasons.add("Codes match under different identifiers, which does not prove their meaning: "
+          + abbreviate(codeOnly) + ".");
+    }
+    if (!relabeled.isEmpty()) {
+      reasons.add("Answer labels would change: " + abbreviate(relabeled) + ".");
+    }
+  }
+
+  /** The default stays on the field, so it must remain a valid answer with the same meaning. */
+  private static void reviewDefault(JsonNode current, DomainMapping mapping, List<String> reasons) {
+    JsonNode preset = current.get("defaultValue");
+    // CEDAR reads an empty text default as no default.
+    if (preset == null || preset.isNull() || (preset.isTextual() && preset.asText().isEmpty())) {
+      return;
+    }
+    if (mapping.mappedKind() == ConstraintKind.CODED) {
+      String uri = text(preset, "termUri");
+      String label = text(preset, "rdfs:label");
+      if (mapping.entries().stream().noneMatch(entry -> entry.member() && Objects.equals(entry.iri(), uri)
+          && Objects.equals(entry.label(), label))) {
+        reasons.add("The default " + uri + " labeled " + label + " is not an answer of the definition with that label.");
+      }
+      return;
+    }
+    Verdict verdict = compare(current, mapping).verdict();
+    if (verdict != Verdict.SAME && verdict != Verdict.WIDENED) {
+      reasons.add("The default value is not proved valid under the new rules, which are " + verdict + ".");
+    }
   }
 
   private static Comparison compareProjection(JsonNode current, DomainMapping mapping) {
@@ -170,7 +317,10 @@ public final class RuleComparator {
     Bounds bounds = new Bounds(details);
     String currentType = text(current, "numberType");
     String newType = text(mapping.rules(), "datatype");
-    if (currentType != null && !currentType.equals(newType)) {
+    if (currentType == null) {
+      bounds.narrower = true;
+      details.add("The field states no number type today and would accept only " + newType + ".");
+    } else if (!currentType.equals(newType)) {
       bounds.changed = true;
       details.add("Number type " + currentType + " would become " + newType + ".");
     }
