@@ -233,7 +233,7 @@ public final class Planner {
     if (series.isEmpty()) {
       return null;
     }
-    DomainEntry last = series.get(series.size() - 1);
+    DomainEntry last = series.getLast();
     return new Head(last.constraintId(), null, Objects.requireNonNull(last.cedarVersion()));
   }
 
