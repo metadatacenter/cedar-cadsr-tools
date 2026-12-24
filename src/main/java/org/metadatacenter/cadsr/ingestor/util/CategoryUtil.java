@@ -36,19 +36,19 @@ public class CategoryUtil {
 
     for (Context context : classifications.getContext()) {
 
-      // Level 1 (root categories)
+      // Level 1 (contexts only group schemes beneath them)
       Category ctxCategory = generateCategory(context.getPreferredName(), Optional.empty(), Optional.empty(),
           Optional.empty(),
-          Optional.empty(), Optional.empty(), context.getVersion().toString(), CADSR_CATEGORY_SCHEMA_ORG_ID);
+          Optional.empty(), Optional.empty(), context.getVersion().toString(), CADSR_CATEGORY_SCHEMA_ORG_ID, false);
       addCategoryToList(ctxCategory, categories);
 
-      // Level 2
+      // Level 2 (classification schemes only group items beneath them)
       for (ClassificationScheme cs : context.getClassificationScheme()) {
         String version = cs.getVersion() != null ? cs.getVersion().toString() : "1";
         Category csCategory = generateCategory(cs.getPreferredName(), Optional.of(ctxCategory.getLocalId()),
             Optional.empty(),
             Optional.of(cs.getPublicId().toString()), Optional.ofNullable(cs.getLongName()), Optional.empty(),
-            version, ctxCategory.getUniqueId());
+            version, ctxCategory.getUniqueId(), false);
         addCategoryToList(csCategory, categories);
 
         // Levels 3 and beyond. Every item goes into the one list, so an item is compared with its
@@ -69,7 +69,7 @@ public class CategoryUtil {
 
     Category category = generateCategory(csi.getClassificationSchemeItemName(), ctxLocalId, csLocalId,
         Optional.of(csi.getPublicId().toString()), Optional.empty(), Optional.of(csi.getClassificationSchemeItemType()),
-        csi.getVersion().toString(), parentUniqueId);
+        csi.getVersion().toString(), parentUniqueId, true);
 
     addCategoryToList(category, categories);
 
@@ -120,7 +120,7 @@ public class CategoryUtil {
   private static Category generateCategory(String name, Optional<String> ctxLocalId, Optional<String> csLocalId,
                                            Optional<String> publicId,
                                            Optional<String> longName, Optional<String> type, String version,
-                                           String parentUniqueId) {
+                                           String parentUniqueId, boolean attachable) {
 
     String categoryPublicId = publicId.isPresent() ? publicId.get() : null;
     String localId = generateCategoryLocalId(name, publicId, version);
@@ -131,7 +131,7 @@ public class CategoryUtil {
     String categoryType = type.isPresent() ? type.get() : null;
 
     return new Category(categoryPublicId, version, localId, cadsrId, uniqueId, categoryName, description,
-        categoryType, parentUniqueId);
+        categoryType, parentUniqueId, attachable);
   }
 
   public static String generateCategoryLocalId(String name, Optional<String> publicId, String version) {
@@ -172,7 +172,8 @@ public class CategoryUtil {
   }
 
   public static String generateCategoryHashCode(CedarCategory cedarCategory) {
-    return GeneralUtil.getSha1(cedarCategory.getId() + cedarCategory.getName() + cedarCategory.getDescription());
+    return GeneralUtil.getSha1(
+        cedarCategory.getId() + cedarCategory.getName() + cedarCategory.getDescription() + cedarCategory.isAttachable());
   }
 
   public static Map<String, CategorySummary> generateExistingCategoriesMap(CedarServer server,

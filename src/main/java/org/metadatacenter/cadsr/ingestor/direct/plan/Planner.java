@@ -447,7 +447,11 @@ public final class Planner {
         }
         cedarCategories.addAll(resolved);
       }
-      plan.cedarCategoryIds = new ArrayList<>(new TreeSet<>(cedarCategories));
+      List<String> resolvedIds = inventory.collapseToMostSpecific(cedarCategories);
+      if (resolvedIds.isEmpty() && inventory.cadsrRootCategoryId() != null) {
+        resolvedIds = List.of(inventory.cadsrRootCategoryId());
+      }
+      plan.cedarCategoryIds = resolvedIds;
     }
     if (head == null) {
       plan.action = FieldAction.CREATE_BOUND;

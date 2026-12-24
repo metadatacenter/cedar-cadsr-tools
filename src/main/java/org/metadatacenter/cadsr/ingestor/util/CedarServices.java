@@ -15,6 +15,10 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
@@ -121,8 +125,9 @@ public class CedarServices {
     HttpURLConnection connection = ConnectionUtil.createAndOpenOverwritingConnection("DELETE", endpoint, apiKey);
     int responseCode = connection.getResponseCode();
     if (responseCode == HttpURLConnection.HTTP_CONFLICT) {
-      logger.warn("Category kept, because it is in use. CEDAR @id: " + categoryCedarId + ": " +
+      logger.warn("Category kept and retired, because it is in use. CEDAR @id: " + categoryCedarId + ": " +
           ConnectionUtil.readErrorMessage(connection));
+      retireCategory(endpoint, categoryCedarId, apiKey);
       CategoryStats.getInstance().numberOfCategoriesKept++;
     }
     else if (responseCode != HttpURLConnection.HTTP_NO_CONTENT) {
@@ -138,17 +143,38 @@ public class CedarServices {
     connection.disconnect();
   }
 
+  private static void retireCategory(String endpoint, String categoryCedarId, String apiKey) {
+    try {
+      HttpClient client = HttpClient.newHttpClient();
+      HttpRequest request = HttpRequest.newBuilder()
+          .uri(URI.create(endpoint))
+          .header("Authorization", "apiKey " + apiKey)
+          .header("Content-Type", "application/merge-patch+json")
+          .header("If-Match", "*")
+          .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"attachable\":false}", StandardCharsets.UTF_8))
+          .build();
+      HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+      if (response.statusCode() != HttpURLConnection.HTTP_OK) {
+        logger.warn("Could not retire in-use category (" + categoryCedarId + "): HTTP " + response.statusCode()
+            + " " + response.body());
+      }
+    } catch (Exception e) {
+      logger.warn("Could not retire in-use category (" + categoryCedarId + "): " + e.getMessage());
+    }
+  }
+
   /**
    * Uploads a category to CEDAR, including its children
    */
   public static String createCategory(CategoryTreeNode category, String cedarParentCategoryId,
                                     CedarServer server, String apiKey) {
 
-    Map<String, String> categoryFieldsMap = new HashMap<>();
+    Map<String, Object> categoryFieldsMap = new HashMap<>();
     categoryFieldsMap.put(SCHEMA_ORG_IDENTIFIER, category.getUniqueId());
     categoryFieldsMap.put(SCHEMA_ORG_NAME, category.getName());
     categoryFieldsMap.put(SCHEMA_ORG_DESCRIPTION, category.getDescription());
     categoryFieldsMap.put(NodeProperty.PARENT_CATEGORY_ID.getValue(), cedarParentCategoryId);
+    categoryFieldsMap.put(NodeProperty.ATTACHABLE.getValue(), category.isAttachable());
 
     String cedarCategoryId = null;
     HttpURLConnection conn = null;
@@ -212,10 +238,11 @@ public class CedarServices {
   public static void updateCategory(String categoryCedarId, CategoryTreeNode category, CedarServer server,
                                     String apiKey) {
 
-    Map<String, String> categoryFieldsMap = new HashMap<>();
+    Map<String, Object> categoryFieldsMap = new HashMap<>();
     categoryFieldsMap.put(SCHEMA_ORG_IDENTIFIER, category.getUniqueId());
     categoryFieldsMap.put(SCHEMA_ORG_NAME, category.getName());
     categoryFieldsMap.put(SCHEMA_ORG_DESCRIPTION, category.getDescription());
+    categoryFieldsMap.put(NodeProperty.ATTACHABLE.getValue(), category.isAttachable());
 
     HttpURLConnection conn = null;
     try {
