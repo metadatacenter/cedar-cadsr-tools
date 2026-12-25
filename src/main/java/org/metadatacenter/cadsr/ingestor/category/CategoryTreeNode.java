@@ -16,16 +16,11 @@ public class CategoryTreeNode {
   private List<CategoryTreeNode> children;
   private String parentUniqueId;
   private String version;
-  private boolean attachable = true;
 
   public CategoryTreeNode() {
   }
 
   public CategoryTreeNode(String uniqueId, String localId, String name, String description, List<CategoryTreeNode> children, String parentUniqueId, String version) {
-    this(uniqueId, localId, name, description, children, parentUniqueId, version, true);
-  }
-
-  public CategoryTreeNode(String uniqueId, String localId, String name, String description, List<CategoryTreeNode> children, String parentUniqueId, String version, boolean attachable) {
     this.uniqueId = uniqueId;
     this.localId = localId;
     this.name = name;
@@ -33,7 +28,6 @@ public class CategoryTreeNode {
     this.children = children;
     this.parentUniqueId = parentUniqueId;
     this.version = version;
-    this.attachable = attachable;
   }
 
   public String getUniqueId() {
@@ -62,14 +56,6 @@ public class CategoryTreeNode {
 
   public String getVersion() {
     return version;
-  }
-
-  public boolean isAttachable() {
-    return attachable;
-  }
-
-  public void setAttachable(boolean attachable) {
-    this.attachable = attachable;
   }
 
   // Setters

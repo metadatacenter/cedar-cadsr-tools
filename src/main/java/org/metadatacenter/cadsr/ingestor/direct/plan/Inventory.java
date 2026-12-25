@@ -76,7 +76,6 @@ public final class Inventory {
   private final Set<String> missing = new TreeSet<>();
   private final Map<String, Set<String>> categories = new TreeMap<>();
   private final Map<String, String> parentByCategoryId = new HashMap<>();
-  private final Map<String, Boolean> attachableByCategoryId = new HashMap<>();
   private @Nullable String cadsrRootCategoryId;
   private final List<Finding> findings = new ArrayList<>();
 
@@ -310,12 +309,8 @@ public final class Inventory {
 
   private void indexCategories(JsonNode node, @Nullable String parentId) {
     String cedarId = node.hasNonNull("@id") ? node.get("@id").asText() : null;
-    if (cedarId != null) {
-      if (parentId != null) {
-        parentByCategoryId.put(cedarId, parentId);
-      }
-      boolean attachable = !node.has("attachable") || node.get("attachable").asBoolean(true);
-      attachableByCategoryId.put(cedarId, attachable);
+    if (cedarId != null && parentId != null) {
+      parentByCategoryId.put(cedarId, parentId);
     }
     if (cedarId != null && node.hasNonNull("schema:identifier")) {
       String uniqueId = node.get("schema:identifier").asText();
@@ -409,29 +404,24 @@ public final class Inventory {
   }
 
   /**
-   * Filters to attachable categories and drops any category that is an ancestor of another category
-   * in the same set, so imported CDEs never carry both a category and one of its subcategories.
+   * Drops any category that is an ancestor of another category in the same set, so imported CDEs
+   * never carry both a category and one of its subcategories.
    */
   public List<String> collapseToMostSpecific(Collection<String> candidateIds) {
-    Set<String> attachable = new TreeSet<>();
-    for (String id : candidateIds) {
-      if (attachableByCategoryId.getOrDefault(id, true)) {
-        attachable.add(id);
-      }
-    }
+    Set<String> mostSpecific = new TreeSet<>(candidateIds);
     Set<String> redundantAncestors = new HashSet<>();
-    for (String id : attachable) {
+    for (String id : mostSpecific) {
       String ancestor = parentByCategoryId.get(id);
       Set<String> visited = new HashSet<>();
       while (ancestor != null && visited.add(ancestor)) {
-        if (attachable.contains(ancestor)) {
+        if (mostSpecific.contains(ancestor)) {
           redundantAncestors.add(ancestor);
         }
         ancestor = parentByCategoryId.get(ancestor);
       }
     }
-    attachable.removeAll(redundantAncestors);
-    return new ArrayList<>(attachable);
+    mostSpecific.removeAll(redundantAncestors);
+    return new ArrayList<>(mostSpecific);
   }
 
   /**
