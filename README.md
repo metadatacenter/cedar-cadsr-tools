@@ -1,5 +1,11 @@
 # CEDAR caDSR tools
 
+> **This repository has moved.** The caDSR tools now live in
+> [`cedar-adapters/cadsr`](https://github.com/metadatacenter/cedar-adapters/tree/main/cadsr).
+> They are offline-only tools, outside the core CEDAR release train. Make changes and open
+> issues in `cedar-adapters`. This repository is kept for its history and existing links, and
+> the instructions below describe the tools as they were when they moved.
+
 Import NCI common data elements (CDEs) into CEDAR. Each supported value domain becomes
 a versioned value constraint. Fields that share a domain bind to the same published
 revision. The direct importer is the only CDE writer.
