@@ -272,8 +272,17 @@ final class FakeCedar implements CedarClient {
     if (!INPUT_TYPES.containsKey(type)) {
       throw refuse("POST", 400, "unsupported field type " + type);
     }
+    for (String retired : List.of("inputTimeZone", "temporalRules")) {
+      if (input.has(retired)) {
+        throw refuse("POST", 400, "unknown key " + retired);
+      }
+    }
     if (input.has("constraint")) {
       for (String key : INLINE_RULE_KEYS) {
+        // A field bound to a legacy definition keeps its own precision, and with it its timezone setting.
+        if (key.equals("timezoneEnabled") && input.has("granularity")) {
+          continue;
+        }
         if (input.has(key)) {
           throw refuse("POST", 400, "inline " + key + " beside a constraint reference");
         }
@@ -296,7 +305,7 @@ final class FakeCedar implements CedarClient {
     if ("temporal-field".equals(type)) {
       copy(input, "granularity", ui, "temporalGranularity");
       if (input.has("inputTimeFormat")) ui.set("inputTimeFormat", input.get("inputTimeFormat"));
-      if (input.has("inputTimeZone")) ui.set("timezoneEnabled", input.get("inputTimeZone"));
+      if (input.has("timezoneEnabled")) ui.set("timezoneEnabled", input.get("timezoneEnabled"));
     }
     ObjectNode properties = body.putObject("properties");
     properties.putObject("controlled-term-field".equals(type) ? "@id" : "@value");

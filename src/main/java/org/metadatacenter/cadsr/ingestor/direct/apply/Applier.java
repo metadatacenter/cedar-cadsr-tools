@@ -441,7 +441,7 @@ public final class Applier {
         yaml.set("inputTimeFormat", field.fieldUi.required(TemporalFields.UI_TIME_FORMAT));
       }
       if (field.fieldUi.has(TemporalFields.UI_TIMEZONE)) {
-        yaml.set("inputTimeZone", field.fieldUi.required(TemporalFields.UI_TIMEZONE));
+        yaml.set("timezoneEnabled", field.fieldUi.required(TemporalFields.UI_TIMEZONE));
       }
     }
     ObjectNode constraint = yaml.putObject("constraint");
